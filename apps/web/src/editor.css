@@ -284,13 +284,25 @@
   gap: 6px;
   padding: 0 10px 10px 28px;
 }
-.empty-score-list {
-  margin: 0;
-  padding: 12px;
-  border: 1px dashed #d7cfc0;
-  color: #8a8174;
+.create-score {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #d7cfc0;
+  background: #fff;
+  color: #5f584e;
+  font: inherit;
   font-size: 12px;
-  text-align: center;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+.create-score:hover:not(:disabled) {
+  border-color: #b24c2d;
+  color: #b24c2d;
+}
+.create-score:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .score-row {
   display: grid;

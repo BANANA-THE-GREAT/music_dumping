@@ -220,6 +220,14 @@ $("#project-list").addEventListener("click", (event) => {
     else void deleteScore(scoreId);
     return;
   }
+  const createScore = (event.target as HTMLElement).closest<HTMLButtonElement>(
+    "[data-create-score]",
+  );
+  if (createScore) {
+    const uploadId = createScore.dataset.createScore;
+    if (uploadId) void createScoreFromUpload(uploadId);
+    return;
+  }
   const button = (event.target as HTMLElement).closest<HTMLButtonElement>(
     "[data-score-id]",
   );
@@ -310,6 +318,9 @@ function setTranscriptionBusy(busy: boolean) {
   $<HTMLButtonElement>("#bulk-delete-projects").disabled = busy || !$<HTMLSelectElement>("#recent-project").value;
   $<HTMLButtonElement>("#retry-job").disabled =
     busy || !localStorage.getItem(FAILED_JOB_KEY);
+  $("#project-list")
+    .querySelectorAll<HTMLButtonElement>("[data-create-score]")
+    .forEach((button) => (button.disabled = busy));
   $("#cancel-job").classList.toggle("hidden", !busy);
   $<HTMLButtonElement>("#cancel-job").disabled = false;
   $<HTMLButtonElement>("#refine-melody").disabled =
@@ -680,6 +691,42 @@ async function runServer(quality: "demo" | "high" | "experimental") {
   ]);
   void refreshProjects();
 }
+async function createScoreFromUpload(uploadId: string) {
+  if (transcriptionBusy) return;
+  setTranscriptionBusy(true);
+  $<HTMLDialogElement>("#project-dialog").close();
+  taskProgress.reset();
+  taskProgress.start("prepare", "正在提交处理任务");
+  try {
+    status("正在用项目音频创建谱面…");
+    const engine = $<HTMLSelectElement>("#engine").value;
+    const quality = engine === "server-experimental"
+      ? "experimental"
+      : engine === "server-demo"
+        ? "demo"
+        : "high";
+    const submitted = await api.createJob(uploadId, quality);
+    localStorage.setItem(ACTIVE_JOB_KEY, submitted.id);
+    activeJobId = submitted.id;
+    await cancelSubmittedJob(submitted.id);
+    const job = await waitForServerJob(submitted.id);
+    if (!job.project_id) throw new Error("后端未返回乐谱项目");
+    serverProject = await api.getProject(job.project_id);
+    applyApiProject(serverProject);
+    await Promise.all([loadServerAudio(serverProject), loadF0Evidence(serverProject)]);
+    sync();
+    await render();
+    taskProgress.complete();
+    await refreshProjects();
+    status(`已生成谱面 · ${serverProject.notes.length} 个音符`);
+  } catch (error) {
+    if (handleCancellation(error)) return;
+    taskProgress.fail(error instanceof Error ? error.message : "未知错误");
+    status(`创建谱面失败：${error instanceof Error ? error.message : "未知错误"}`);
+  } finally {
+    setTranscriptionBusy(false);
+  }
+}
 async function waitForServerJob(jobId: string) {
   activeJobId = jobId;
   let terminal = false;
@@ -836,7 +883,7 @@ function renderProjectCatalog(projects: ProjectCatalogSummary[]) {
               `<div class="score-row"><label class="score-select"><input data-score-select="${escapeHtml(score.project_id)}" type="checkbox" aria-label="选择 ${escapeHtml(score.score_name || "未命名谱面")}"></label><button class="score-option${score.project_id === serverProject?.project_id ? " selected" : ""}" data-score-id="${escapeHtml(score.project_id)}" type="button"><span class="score-name">${escapeHtml(score.score_name || "未命名谱面")}</span><small>${escapeHtml(score.engine || "未知引擎")} · ${score.note_count} 音符</small></button><span class="row-actions"><button data-score-action="edit" data-score-id="${escapeHtml(score.project_id)}" type="button" title="修改谱面名称" aria-label="修改谱面名称">✎</button><button data-score-action="delete" data-score-id="${escapeHtml(score.project_id)}" type="button" title="删除谱面" aria-label="删除谱面">⌫</button></span></div>`,
           )
           .join("")
-        : `<p class="empty-score-list">尚未生成谱面</p>`;
+        : `<button class="create-score" type="button" data-create-score="${escapeHtml(scores[0].upload_id)}" ${transcriptionBusy ? "disabled" : ""}>新建谱面</button>`;
       return `<details class="project-card" data-project-group="${escapeHtml(groupId)}"${open}><summary><span class="project-name">${escapeHtml(projectName)}</span><small>${generatedScores.length} 份谱面</small><span class="row-actions"><button data-project-action="edit" type="button" title="修改项目名称" aria-label="修改项目名称">✎</button><button data-project-action="delete" type="button" title="删除项目" aria-label="删除项目">⌫</button></span></summary><div class="score-list">${scoreRows}</div></details>`;
     })
     .join("");
