@@ -155,7 +155,7 @@ $("#vocal-preview").insertAdjacentHTML(
 );
 audio.insertAdjacentHTML(
   "afterend",
-  `<div class="field"><label>处理引擎</label><select id="engine"><option value="server-high">Basic Pitch · Demucs</option><option value="server-experimental" selected>GAME + F0 · 推荐</option><option value="server-demo">后端演示 · 快速</option><option value="local">浏览器本地模式</option></select><small>GAME + F0 需要 quality Worker，未配置时不会静默回退</small></div>`,
+  `<div class="field"><label>处理引擎</label><select id="engine"><option value="server-high" selected>Basic Pitch · Demucs</option><option value="server-experimental">GAME + F0 · 实验</option><option value="server-demo">后端演示 · 快速</option><option value="local">浏览器本地模式</option></select><small>GAME + F0 需单独构建并启动 quality Worker；标准 Worker 不支持</small></div>`,
 );
 document
   .querySelector("aside")!

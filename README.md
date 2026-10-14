@@ -63,6 +63,8 @@ make up
 
 `make up` 不重新构建镜像，会启动 Web、Worker 及其依赖的 API、Renderer、PostgreSQL 和 Redis，
 并等待健康检查完成；MinIO 不在默认启动链路中。启动后访问 http://localhost:8888。
+默认处理引擎是 Basic Pitch + Demucs；GAME + F0 属于可选实验模式，标准 Worker 不包含 `/opt/game`，
+选用前需按下文构建并启动 [quality Worker](#容器部署)。
 以后没有修改代码时只需执行 `make up`；查看状态用 `make status`，停止服务用 `make down`（保留数据卷）。
 如果已经执行过前三条构建命令，只需接着运行 `make build-web` 和 `make up`。
 
