@@ -45,6 +45,27 @@
 - 服务端谱面版五线谱与简谱 SVG/PNG/PDF 导出；五线谱使用 Verovio，简谱使用稳定音符 ID 的项目内 SVG 布局器
 - PostgreSQL / Redis / Celery 容器栈与 Alembic 数据库迁移
 
+## 快速开始（Docker）
+
+在仓库根目录执行；宿主机只需 Docker、Docker Compose 和 Make，无需安装 Node.js、Python 或模型依赖。首次运行先构建镜像：
+
+```bash
+make build-api
+make build-worker
+make build-renderer
+make build-web
+make up
+```
+
+前四条只构建镜像，不会启动服务：`build-api` 构建 API（接口与数据库迁移），
+`build-worker` 构建默认 CPU Worker（音频处理与转录），`build-renderer` 构建谱面渲染器（SVG/PNG/PDF），
+`build-web` 构建前端静态文件及 Nginx。首次构建可能下载 Python、PyTorch、FFmpeg、字体及前端依赖，耗时较长。
+
+`make up` 不重新构建镜像，会启动 Web、Worker 及其依赖的 API、Renderer、PostgreSQL 和 Redis，
+并等待健康检查完成；MinIO 不在默认启动链路中。启动后访问 http://localhost:8888。
+以后没有修改代码时只需执行 `make up`；查看状态用 `make status`，停止服务用 `make down`（保留数据卷）。
+如果已经执行过前三条构建命令，只需接着运行 `make build-web` 和 `make up`。
+
 ## 本地开发
 
 需要 Node.js 20+ 和 Python 3.11/3.12。
@@ -71,13 +92,15 @@ python -m pip install -e ".[models]"
 
 API 与 Worker 使用固定的 Python `3.11.16` / Debian trixie 依赖基础镜像。`requirements/api.lock` 和
 `requirements/worker.lock` 固定已经验证的 Python 依赖；业务代码镜像只安装项目自身，
-不会因为修改 Python 源码而重新下载整套依赖。使用以下入口构建：
+不会因为修改 Python 源码而重新下载整套依赖。对应的构建入口为：
 
 ```bash
 make build-api
 make build-worker
 make build-renderer
 ```
+
+上述命令只构建后端镜像；首次启动的完整步骤（包括 Web 镜像）见[快速开始](#快速开始docker)。
 
 构建脚本根据锁文件、依赖 Dockerfile 和 PyTorch 配置计算基础镜像标签。本地已有对应标签时直接复用；
 只有首次构建、锁文件变化或 Python/PyTorch/系统依赖变化时才构建依赖层，此时可能需要联网。
