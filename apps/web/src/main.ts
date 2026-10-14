@@ -10,7 +10,7 @@ import {
 } from "@vocal-score/contracts";
 import { ApiError, VocalScoreApi } from "@vocal-score/contracts/client";
 import type { ProjectExportFormat } from "@vocal-score/contracts/client";
-import { ScoreHistory, type EditableNote, type ScoreCommand } from "@vocal-score/score-core";
+import { ScoreHistory, applyCommand, increasedTimingOverlap, type EditableNote, type ScoreCommand } from "@vocal-score/score-core";
 import { analyzeMusic } from "./analysis";
 import { keyName, keyRootMidi } from "./key";
 import {
@@ -271,6 +271,8 @@ const jianpuEditor = new JianpuEditor($("#jianpu"), {
     focusSelection();
   },
   move: (delta) => void moveSelected(delta),
+  moveError: (delta) => scoreHistory
+    ? timingEditError(moveSelection(scoreHistory.value, noteSelection.ids, delta)) : null,
   canEdit: () => !editSaving && !transcriptionBusy,
   grid: scoreEditStep,
 });
@@ -1990,8 +1992,21 @@ $<HTMLDivElement>("#piano").addEventListener("pointerup", (event) => {
       start - note.quantized_start, pitch - note.pitch_midi), "音符拖动");
   }
 });
+function timingEditError(command: ScoreCommand) {
+  if (!scoreHistory) return null;
+  const current = scoreHistory.value;
+  const conflict = increasedTimingOverlap(current, applyCommand(current, command));
+  return conflict
+    ? `第 ${Number((conflict.beat + 1).toFixed(3))} 拍已有音符，不能重叠放置。请移到空位，或多选相关音符一起移动。`
+    : null;
+}
 async function commitEdit(command: ScoreCommand, label: string) {
   if (!scoreHistory || editSaving || transcriptionBusy) return;
+  // Only timing edits are constrained. Delete/split/merge preserve their existing semantics.
+  const changesTiming = (value: ScoreCommand): boolean => value.type === "move" || value.type === "resize"
+    || (value.type === "batch" && value.commands.some(changesTiming));
+  const error = changesTiming(command) ? timingEditError(command) : null;
+  if (error) { status(error); return; }
   const checkpoint = scoreHistory.checkpoint();
   const selection = [...noteSelection.ids];
   const updated = scoreHistory.execute(command);

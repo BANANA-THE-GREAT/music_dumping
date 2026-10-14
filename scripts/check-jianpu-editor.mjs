@@ -75,6 +75,20 @@ try {
   await page.click('[data-view="jianpu"]');
   await note("n0").waitFor();
   await note("n0").click();
+  const beforeBlocked = saves;
+  await page.selectOption("#quantize-grid", "1");
+  await page.click("#move-later");
+  await page.waitForFunction(() => document.querySelector("#status").textContent.includes("不能重叠放置"));
+  assert.equal(saves, beforeBlocked);
+  assert.equal(project.notes[0].quantized_start, 0);
+  assert.equal(await page.locator("#undo").isDisabled(), true);
+  await drag("n0", 1, 1);
+  assert.match(await page.locator(".jp-editor-hint").textContent(), /不能重叠放置/);
+  assert.equal(saves, beforeBlocked, "invalid drag must not save or create history");
+  await page.click("#longer");
+  assert.equal(saves, beforeBlocked, "lengthening into the next note must also be rejected");
+  await page.selectOption("#quantize-grid", "0.25");
+  await note("n0").click();
   await note("n2").click({ modifiers: ["Control"] });
   await count(2);
   assert.equal(await page.locator("#piano [data-note].selected").count(), 2);
@@ -87,10 +101,12 @@ try {
   await note("n4").click({ modifiers: ["Shift"] });
   await count(4);
   const starts = new Map(project.notes.map((n) => [n.id, n.quantized_start]));
+  await edit(() => page.click("#shorter"));
   await edit(() => page.click("#move-later"));
   for (const n of project.notes)
     assert.equal(n.quantized_start, starts.get(n.id) + (["n1", "n2", "n3", "n4"].includes(n.id) ? 0.25 : 0));
   await count(4);
+  await edit(() => page.click("#undo"));
   await edit(() => page.click("#undo"));
   await page.setViewportSize({ width: 1000, height: 1100 });
   await page.waitForFunction(() =>
@@ -104,9 +120,9 @@ try {
   await edit(() => page.click("#undo"));
   await note("n0").click();
   await note("n1").click({ modifiers: ["Control"] });
-  await edit(() => drag("n0", 2));
-  assert.equal(project.notes.find((n) => n.id === "n0").quantized_start, 4);
-  assert.equal(project.notes.find((n) => n.id === "n1").quantized_start, 5);
+  await edit(() => drag("n0", 3));
+  assert.equal(project.notes.find((n) => n.id === "n0").quantized_start, 8);
+  assert.equal(project.notes.find((n) => n.id === "n1").quantized_start, 9);
   await count(2);
   await edit(() => page.click("#undo"));
   const beforeCancel = saves;

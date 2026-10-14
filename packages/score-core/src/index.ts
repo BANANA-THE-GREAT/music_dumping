@@ -26,6 +26,27 @@ const clone = (notes: EditableNote[]) =>
   }));
 const positive = (value: number) => Math.max(0.125, value);
 
+/** Reject newly introduced/increased time overlaps, but allow repairing existing polyphony. */
+export function increasedTimingOverlap(before: EditableNote[], after: EditableNote[]) {
+  const previous = new Map(before.map((note) => [note.id, note]));
+  const sorted = [...after].sort((a, b) => a.quantized_start - b.quantized_start);
+  const overlap = (a: EditableNote, b: EditableNote) => Math.max(0,
+    Math.min(a.quantized_start + a.quantized_duration, b.quantized_start + b.quantized_duration)
+      - Math.max(a.quantized_start, b.quantized_start));
+  for (let i = 0; i < sorted.length; i++) {
+    const left = sorted[i];
+    for (let j = i + 1; j < sorted.length; j++) {
+      const right = sorted[j];
+      if (right.quantized_start >= left.quantized_start + left.quantized_duration - 1e-8) break;
+      const oldLeft = previous.get(left.id), oldRight = previous.get(right.id);
+      const oldOverlap = oldLeft && oldRight ? overlap(oldLeft, oldRight) : 0;
+      if (overlap(left, right) > oldOverlap + 1e-8)
+        return { noteIds: [left.id, right.id], beat: Math.max(left.quantized_start, right.quantized_start) };
+    }
+  }
+  return null;
+}
+
 export function applyCommand(notes: EditableNote[], command: ScoreCommand): EditableNote[] {
   const next = clone(notes);
   switch (command.type) {

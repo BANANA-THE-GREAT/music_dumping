@@ -90,6 +90,10 @@ try {
         ?.textContent === "MIDI 61",
   );
   await page.selectOption("#quantize-grid", "0.125");
+  // Leave room before the second note; moves into occupied time are rejected.
+  await page.locator('#jianpu [data-note="0"]').first().click();
+  await page.click("#shorter");
+  await page.locator('#jianpu [data-note="1"]').first().click();
   const originalSecondNoteX = Number(
     await page.locator('#piano .roll-note[data-note="1"]').getAttribute("x"),
   );
@@ -148,7 +152,7 @@ try {
   );
   await page.mouse.down();
   await page.mouse.move(
-    target.x + target.width / 2 + 35,
+    target.x + target.width / 2,
     target.y + target.height / 2 - 25,
   );
   await page.mouse.up();

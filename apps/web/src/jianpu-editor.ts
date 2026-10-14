@@ -9,6 +9,7 @@ interface EditorCallbacks {
   select(id: string, toggle: boolean, range: boolean): void;
   selectMany(ids: string[]): void;
   move(deltaBeat: number): void;
+  moveError(deltaBeat: number): string | null;
   canEdit(): boolean;
   grid(): number;
 }
@@ -61,7 +62,9 @@ export class JianpuEditor {
     this.svg.addEventListener("pointermove", (event) => this.move(event));
     this.svg.addEventListener("pointerup", (event) => this.up(event));
     this.svg.addEventListener("pointercancel", () => this.cancel());
-    this.svg.addEventListener("lostpointercapture", () => this.cancel());
+    this.svg.addEventListener("lostpointercapture", () => {
+      if (this.gesture) this.cancel();
+    });
     this.svg.addEventListener("click", (event) => {
       if (event.detail !== 0 || !callbacks.canEdit()) return;
       const id = (event.target as Element).closest<SVGElement>("[data-note-id]")?.dataset.noteId;
@@ -197,7 +200,9 @@ export class JianpuEditor {
         const bar = measureAtBeat(this.layout, start);
         this.overlay.innerHTML += `<text class="jp-drag-ghost" x="${xAtBeat(bar, start)}" y="${bar.y + 57}">${note.degree}</text>`;
       }
-      this.hint.textContent = `移动 ${gesture.selected.size} 个音符 → 第 ${measure.number} 小节，第 ${(target - measure.start + 1).toFixed(2)} 拍`;
+      const error = this.callbacks.moveError(gesture.delta);
+      this.overlay.classList.toggle("jp-drop-blocked", Boolean(error));
+      this.hint.textContent = error ?? `移动 ${gesture.selected.size} 个音符 → 第 ${measure.number} 小节，第 ${(target - measure.start + 1).toFixed(2)} 拍`;
     } else {
       const area = this.area(gesture);
       this.overlay.innerHTML = `<rect class="jp-selection-box" x="${area.x}" y="${area.y}" width="${area.width}" height="${area.height}"/>`;
@@ -220,7 +225,11 @@ export class JianpuEditor {
     this.hint.textContent = "";
     if (this.svg.hasPointerCapture(event.pointerId)) this.svg.releasePointerCapture(event.pointerId);
     if (!this.callbacks.canEdit()) return;
-    if (gesture.noteId && gesture.moved && gesture.delta) this.callbacks.move(gesture.delta);
+    if (gesture.noteId && gesture.moved && gesture.delta) {
+      const error = this.callbacks.moveError(gesture.delta);
+      if (error) this.hint.textContent = error;
+      this.callbacks.move(gesture.delta);
+    }
     else if (!gesture.moved) {
       if (gesture.noteId) this.callbacks.select(gesture.noteId, false, false);
       else if (!gesture.additive) this.callbacks.selectMany([]);
@@ -235,6 +244,7 @@ export class JianpuEditor {
       if (this.svg.hasPointerCapture(gesture.pointerId)) this.svg.releasePointerCapture(gesture.pointerId);
     }
     this.overlay.innerHTML = "";
+    this.overlay.classList.remove("jp-drop-blocked");
     this.hint.textContent = "";
   }
 }

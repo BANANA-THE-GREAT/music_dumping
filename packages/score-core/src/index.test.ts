@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ScoreHistory, applyCommand, type EditableNote } from "./index";
+import { ScoreHistory, applyCommand, increasedTimingOverlap, type EditableNote } from "./index";
 
 const note = (id: string, start = 0, pitch = 60): EditableNote => ({
   id,
@@ -14,6 +14,33 @@ const note = (id: string, start = 0, pitch = 60): EditableNote => ({
 });
 
 describe("score commands", () => {
+  it("detects moving the first note one beat onto the second, including partial overlaps", () => {
+    const original = [note("first", 14, 54), note("second", 15, 54)];
+    for (const start of [14.25, 15]) {
+      const moved = applyCommand(original, { type: "move", noteId: "first", start, pitch: 54 });
+      expect(increasedTimingOverlap(original, moved)?.noteIds.sort()).toEqual(["first", "second"]);
+    }
+    expect(increasedTimingOverlap(original,
+      applyCommand(original, { type: "move", noteId: "first", start: 13, pitch: 54 }))).toBeNull();
+    expect(increasedTimingOverlap(original,
+      applyCommand(original, { type: "resize", noteId: "first", duration: 1.25 }))).not.toBeNull();
+    expect(original.map((n) => n.quantized_start)).toEqual([14, 15]);
+  });
+
+  it("allows touching boundaries, pitch edits and moving existing overlaps as a group", () => {
+    const original = [note("a", 0), note("b", 0.5), note("c", 2)];
+    expect(increasedTimingOverlap(original, applyCommand(original,
+      { type: "move", noteId: "a", start: 0, pitch: 65 }))).toBeNull();
+    expect(increasedTimingOverlap(original, applyCommand(original,
+      { type: "resize", noteId: "a", duration: 0.5 }))).toBeNull();
+    const shifted = applyCommand(original, { type: "batch", commands: [
+      { type: "move", noteId: "a", start: 4, pitch: 60 },
+      { type: "move", noteId: "b", start: 4.5, pitch: 60 },
+    ] });
+    expect(increasedTimingOverlap(original, shifted)).toBeNull();
+    expect(increasedTimingOverlap(original, applyCommand(original,
+      { type: "move", noteId: "c", start: 0.5, pitch: 60 }))).not.toBeNull();
+  });
   it("adds, deletes, moves, and resizes notes without mutating input", () => {
     const original = [note("a")];
     const added = applyCommand(original, { type: "add", note: note("b", 2) });

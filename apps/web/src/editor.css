@@ -1063,6 +1063,8 @@
 .jp-beat-number { text-anchor: middle; }
 .jp-interaction-layer { pointer-events: none; }
 .jp-drop-cursor { stroke: #b24c2d; stroke-width: 2; }
+.jp-drop-blocked .jp-drop-cursor { stroke: #c12626; stroke-dasharray: 4 3; }
+.jp-drop-blocked .jp-drag-ghost { fill: #c12626; }
 .jp-drag-ghost { font: 600 25px serif; fill: #b24c2d; opacity: .65; text-anchor: middle; }
 .jp-selection-box { fill: #16857718; stroke: #168577; stroke-width: 1; stroke-dasharray: 4 3; }
 .jp-editor-canvas[aria-disabled="true"] { cursor: wait; }
