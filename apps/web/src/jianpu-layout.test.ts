@@ -1,0 +1,27 @@
+import { describe, expect, it } from "vitest";
+import { cleanAndQuantize, demoNotes } from "./music";
+import { beatAtPoint, intersectingNotes, layoutJianpu, xAtBeat } from "./jianpu-layout";
+
+const base = cleanAndQuantize(demoNotes(), 120)[0];
+describe("jianpu editing geometry", () => {
+  it("maps a drop on another line back to a musical beat", () => {
+    const layout = layoutJianpu([{ ...base, startBeat: 0, durationBeats: 12 }], 300, 4);
+    const bar = layout.measures[2];
+    expect(bar.y).toBeGreaterThan(layout.measures[0].y);
+    expect(beatAtPoint(layout, { x: xAtBeat(bar, 9.5), y: bar.y + 60 })).toBeCloseTo(9.5);
+    expect(layout.measures.at(-1)?.extra).toBe(true);
+  });
+  it("deduplicates tied fragments and ignores rests in a marquee", () => {
+    const layout = layoutJianpu([{ ...base, startBeat: 3, durationBeats: 6 }], 700, 4);
+    expect(layout.measures.filter((m) => m.glyphs.some((g) => g.index === 0))).toHaveLength(3);
+    expect(intersectingNotes(layout, { x: 0, y: 0, width: layout.width, height: layout.height })).toEqual([0]);
+  });
+  it("keeps short notes apart and supports a compound meter", () => {
+    const notes = Array.from({ length: 12 }, (_, i) => ({ ...base, startBeat: i / 8, durationBeats: 0.125 }));
+    const layout = layoutJianpu(notes, 300, 3);
+    const bar = layout.measures[0];
+    expect(layout.measures[1].start).toBe(3);
+    for (let i = 1; i < bar.glyphs.length; i++)
+      expect(bar.glyphs[i].x - bar.glyphs[i - 1].x).toBeGreaterThanOrEqual(26);
+  });
+});

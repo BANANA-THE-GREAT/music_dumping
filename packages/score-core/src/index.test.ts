@@ -56,6 +56,20 @@ describe("score commands", () => {
 });
 
 describe("history", () => {
+  it("undoes a whole batch once and restores failed transactions with their redo history", () => {
+    const history = new ScoreHistory([note("a"), note("b", 1), note("c", 2)]);
+    history.execute({ type: "batch", commands: [
+      { type: "delete", noteId: "a" }, { type: "delete", noteId: "c" },
+    ] });
+    expect(history.value.map((n) => n.id)).toEqual(["b"]);
+    expect(history.undo().map((n) => n.id)).toEqual(["a", "b", "c"]);
+    const checkpoint = history.checkpoint();
+    history.execute({ type: "move", noteId: "b", start: 5, pitch: 70 });
+    history.restore(checkpoint);
+    expect(history.canUndo).toBe(false);
+    expect(history.canRedo).toBe(true);
+    expect(history.redo().map((n) => n.id)).toEqual(["b"]);
+  });
   it("supports undo, redo, and clears redo after a new command", () => {
     const history = new ScoreHistory([note("a")]);
     history.execute({ type: "move", noteId: "a", start: 1, pitch: 62 });

@@ -1,0 +1,121 @@
+import { rhythmParts, scoreMeasures } from "./notation";
+import type { ScoreNote } from "./types";
+
+export interface Point { x: number; y: number }
+export interface Bounds extends Point { width: number; height: number }
+export interface JianpuGlyph extends Bounds {
+  index: number | null;
+  start: number;
+  duration: number;
+  dots: number;
+  underlines: number;
+  extensions: number;
+  continues: boolean;
+}
+export interface JianpuMeasure extends Bounds {
+  number: number;
+  start: number;
+  duration: number;
+  extra: boolean;
+  anchors: Array<{ beat: number; x: number }>;
+  glyphs: JianpuGlyph[];
+}
+export interface JianpuLayout { width: number; height: number; measures: JianpuMeasure[] }
+const PADDING = 24;
+
+function interpolate(value: number, points: Array<[number, number]>) {
+  const clamped = Math.max(points[0][0], Math.min(points.at(-1)![0], value));
+  const index = Math.max(0, points.findIndex((point) => point[0] >= clamped) - 1);
+  const [a, b] = [points[index], points[index + 1] ?? points[index]];
+  return a[1] + (b[0] === a[0] ? 0 : (clamped - a[0]) / (b[0] - a[0]) * (b[1] - a[1]));
+}
+export function xAtBeat(measure: JianpuMeasure, beat: number) {
+  return interpolate(beat, measure.anchors.map((point) => [point.beat, point.x]));
+}
+export function beatAtPoint(layout: JianpuLayout, point: Point): number {
+  let nearest = layout.measures[0];
+  let distance = Infinity;
+  for (const measure of layout.measures) {
+    const dx = Math.max(measure.x - point.x, 0, point.x - measure.x - measure.width);
+    const dy = Math.max(measure.y - point.y, 0, point.y - measure.y - measure.height);
+    const d = dx * dx + dy * dy * 4;
+    if (d < distance) { nearest = measure; distance = d; }
+  }
+  return interpolate(point.x, nearest.anchors.map((anchor) => [anchor.x, anchor.beat]));
+}
+export function measureAtBeat(layout: JianpuLayout, beat: number) {
+  return layout.measures.find((measure) => beat >= measure.start && beat < measure.start + measure.duration)
+    ?? layout.measures.at(-1)!;
+}
+export function intersectingNotes(layout: JianpuLayout, area: Bounds) {
+  const ids = new Set<number>();
+  for (const measure of layout.measures) for (const glyph of measure.glyphs) {
+    if (glyph.index !== null && glyph.x < area.x + area.width && glyph.x + glyph.width > area.x &&
+        glyph.y < area.y + area.height && glyph.y + glyph.height > area.y) ids.add(glyph.index);
+  }
+  return [...ids];
+}
+
+/** Geometry is independent of SVG and input events; beat coordinates remain authoritative. */
+export function layoutJianpu(notes: ScoreNote[], availableWidth: number, beats: number): JianpuLayout {
+  const segments = scoreMeasures(notes, beats);
+  // The final empty measure is a drop target for extending a score.
+  const all = [...segments, []];
+  const prepared = all.map((items, number) => {
+    const parts = items.flatMap((segment) => {
+      let start = segment.start;
+      return rhythmParts(segment.duration).map((part, i, sequence) => {
+        const result = { ...part, index: segment.index, start,
+          continues: segment.continues || i < sequence.length - 1 };
+        start += part.duration;
+        return result;
+      });
+    });
+    const start = number * beats;
+    const positions = [...new Set([start, start + beats, ...parts.map((part) => part.start)])].sort((a, b) => a - b);
+    const voices = new Map<number, number>();
+    for (const part of parts) voices.set(part.start, (voices.get(part.start) ?? 0) + 1);
+    return { parts, positions, start, width: Math.max(210, positions.length * 34 + PADDING * 2),
+      height: Math.max(124, 88 + Math.max(1, ...voices.values()) * 44) };
+  });
+  const width = Math.max(300, availableWidth, ...prepared.map((measure) => measure.width));
+  const measures: JianpuMeasure[] = [];
+  let rowY = 12;
+  let offset = 0;
+  while (offset < prepared.length) {
+    let count = 1;
+    let used = prepared[offset].width;
+    while (offset + count < prepared.length && used + prepared[offset + count].width <= width) {
+      used += prepared[offset + count].width;
+      count++;
+    }
+    const row = prepared.slice(offset, offset + count);
+    const height = Math.max(...row.map((measure) => measure.height));
+    let x = 0;
+    for (const item of row) {
+      const measureWidth = item.width + (width - used) / count;
+      const room = measureWidth - 2 * PADDING - (item.positions.length - 1) * 26;
+      const measure: JianpuMeasure = {
+        x, y: rowY, width: measureWidth, height, number: measures.length + 1,
+        start: item.start, duration: beats, extra: measures.length === segments.length,
+        anchors: item.positions.map((beat, index) => ({
+          beat, x: x + PADDING + index * 26 + room * (beat - item.start) / beats,
+        })), glyphs: [],
+      };
+      const lanes = new Map<number, number>();
+      for (const part of item.parts) {
+        const lane = lanes.get(part.start) ?? 0;
+        lanes.set(part.start, lane + 1);
+        const left = xAtBeat(measure, part.start);
+        const right = xAtBeat(measure, part.start + part.duration);
+        measure.glyphs.push({ ...part, x: left - 12, y: rowY + 32 + lane * 44,
+          width: Math.max(24, right - left - 2), height: 42 });
+      }
+      measures.push(measure);
+      x += measureWidth;
+    }
+    rowY += height;
+    offset += count;
+  }
+  return { width, height: rowY + 12, measures };
+}

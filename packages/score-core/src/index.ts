@@ -11,6 +11,7 @@ export interface EditableNote {
 }
 
 export type ScoreCommand =
+  | { type: "batch"; commands: ScoreCommand[] }
   | { type: "add"; note: EditableNote }
   | { type: "delete"; noteId: string }
   | { type: "move"; noteId: string; start: number; pitch: number }
@@ -28,6 +29,8 @@ const positive = (value: number) => Math.max(0.125, value);
 export function applyCommand(notes: EditableNote[], command: ScoreCommand): EditableNote[] {
   const next = clone(notes);
   switch (command.type) {
+    case "batch":
+      return command.commands.reduce(applyCommand, next);
     case "add":
       return [...next, { ...command.note, origin: "user" as const }].sort(
         (left, right) => left.quantized_start - right.quantized_start,
@@ -116,6 +119,16 @@ export class ScoreHistory {
 
   constructor(private current: EditableNote[]) {
     this.current = clone(current);
+  }
+
+  checkpoint() {
+    return { current: clone(this.current), past: this.past.map(clone), future: this.future.map(clone) };
+  }
+
+  restore(checkpoint: ReturnType<ScoreHistory["checkpoint"]>) {
+    this.current = clone(checkpoint.current);
+    this.past = checkpoint.past.map(clone);
+    this.future = checkpoint.future.map(clone);
   }
 
   execute(command: ScoreCommand): EditableNote[] {

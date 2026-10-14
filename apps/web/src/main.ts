@@ -7,7 +7,7 @@ import {
 } from "@vocal-score/contracts";
 import { ApiError, VocalScoreApi } from "@vocal-score/contracts/client";
 import type { ProjectExportFormat } from "@vocal-score/contracts/client";
-import { ScoreHistory, type EditableNote } from "@vocal-score/score-core";
+import { ScoreHistory, type EditableNote, type ScoreCommand } from "@vocal-score/score-core";
 import { analyzeMusic } from "./analysis";
 import { keyName, keyRootMidi } from "./key";
 import {
@@ -16,7 +16,8 @@ import {
   displayQuantizedNotes,
   mappedAbc,
 } from "./music";
-import { renderJianpu } from "./notation";
+import { JianpuEditor } from "./jianpu-editor";
+import { NoteSelection, moveSelection } from "./note-selection";
 import { ScorePlayer } from "./playback";
 import { pianoRollMetrics, renderPianoRoll } from "./piano-roll";
 import { TaskProgressPanel } from "./task-progress";
@@ -189,7 +190,7 @@ $("#project-list").addEventListener("change", (event) => {
     ![...$<HTMLSelectElement>("#recent-project").selectedOptions].some((item) => item.value);
 });
 $("#project-list").addEventListener("click", (event) => {
-  if (transcriptionBusy) return;
+  if (transcriptionBusy || editSaving) return;
   const projectAction = (event.target as HTMLElement).closest<HTMLButtonElement>(
     "[data-project-action]",
   );
@@ -247,6 +248,17 @@ let sourceBuffer: AudioBuffer | null = null,
   rawNotes: RawNote[] = [],
   notes: ScoreNote[] = [];
 let selectedNoteIndex: number | null = null;
+const noteSelection = new NoteSelection();
+const jianpuEditor = new JianpuEditor($("#jianpu"), {
+  select: selectNoteId,
+  selectMany: (ids) => {
+    noteSelection.set(ids);
+    focusSelection();
+  },
+  move: (delta) => void moveSelected(delta),
+  canEdit: () => !editSaving && !transcriptionBusy,
+  grid: scoreEditStep,
+});
 let scoreHistory: ScoreHistory | null = null;
 let f0Frames: F0Frame[] = [];
 let f0ProjectId: string | null = null;
@@ -331,6 +343,7 @@ function setTranscriptionBusy(busy: boolean) {
     (!notes.length &&
       !localOriginalNotes.length &&
       !serverProject?.raw_notes?.length);
+  refreshSelection();
 }
 $("#cancel-job").addEventListener("click", async () => {
   cancelRequested = true;
@@ -1176,7 +1189,7 @@ $("#delete-project").addEventListener("click", async () => {
       $("#project-picker").textContent = "项目 / 谱面";
       void render();
       $("#staff").innerHTML = "";
-      $("#jianpu").innerHTML = "";
+      jianpuEditor.render([], [], 4, "");
       $("#empty").classList.remove("hidden");
     }
     $<HTMLButtonElement>("#delete-project").disabled = true;
@@ -1573,9 +1586,11 @@ async function render() {
       element.setAttribute("aria-label", "休止符");
     }
   }
-  $("#jianpu").innerHTML =
-    `<div class="jianpu-meta">1 = ${KEYS[analysis.keyPitchClass]}　${analysis.meter}/${analysis.meterDenominator}　♩ = ${analysis.bpm}</div>` +
-    renderJianpu(notes, (analysis.meter * 4) / analysis.meterDenominator);
+  jianpuEditor.render(
+    notes, scoreHistory.value.map((note) => note.id),
+    (analysis.meter * 4) / analysis.meterDenominator,
+    `1 = ${KEYS[analysis.keyPitchClass]}　${analysis.meter}/${analysis.meterDenominator}　♩ = ${analysis.bpm}`,
+  );
   const evidenceProject =
     serverProject?.project_id === f0ProjectId ? serverProject : null;
   const boundaryMarkers = evidenceProject
@@ -1692,15 +1707,33 @@ $("#boundary-review").addEventListener("click", async (event) => {
     refreshSelection();
   }
 });
+function focusSelection(preferred?: string) {
+  const values = scoreHistory?.value ?? [];
+  const id = preferred && noteSelection.ids.has(preferred)
+    ? preferred : [...noteSelection.ids].at(-1);
+  const index = values.findIndex((note) => note.id === id);
+  selectedNoteIndex = index < 0 ? null : index;
+  refreshSelection();
+}
+function selectNoteId(id: string, toggle = false, range = false) {
+  if (editSaving || transcriptionBusy || !scoreHistory) return;
+  noteSelection.select(id, scoreHistory.value.map((note) => note.id), toggle, range);
+  focusSelection(id);
+}
 function refreshSelection() {
   editableSelectionId =
     selectedNoteIndex === null
       ? undefined
       : scoreHistory?.value[selectedNoteIndex]?.id;
+  const values = scoreHistory?.value ?? [];
+  noteSelection.reconcile(values.map((note) => note.id));
+  if (!editableSelectionId) noteSelection.set([]);
+  else if (!noteSelection.ids.has(editableSelectionId)) noteSelection.set([editableSelectionId]);
+  jianpuEditor.setSelection(noteSelection.ids);
   document
     .querySelectorAll<HTMLElement | SVGElement>("[data-note]")
     .forEach((el) => {
-      const selected = Number(el.dataset.note) === selectedNoteIndex;
+      const selected = noteSelection.ids.has(values[Number(el.dataset.note)]?.id);
       el.classList.toggle("selected", selected);
       el.setAttribute("aria-pressed", String(selected));
     });
@@ -1719,12 +1752,15 @@ function refreshSelection() {
   ].forEach(
     (selector) =>
       ($<HTMLButtonElement>(selector).disabled =
-        !selected || !scoreHistory || editSaving),
+        !selected || !scoreHistory || editSaving || transcriptionBusy),
   );
-  $<HTMLButtonElement>("#undo").disabled = !scoreHistory?.canUndo || editSaving;
-  $<HTMLButtonElement>("#redo").disabled = !scoreHistory?.canRedo || editSaving;
+  for (const selector of ["#split", "#merge"])
+    $<HTMLButtonElement>(selector).disabled ||= noteSelection.ids.size !== 1;
+  $("#delete-note").textContent = noteSelection.ids.size > 1 ? `删除 ${noteSelection.ids.size} 个` : "删除";
+  $<HTMLButtonElement>("#undo").disabled = !scoreHistory?.canUndo || editSaving || transcriptionBusy;
+  $<HTMLButtonElement>("#redo").disabled = !scoreHistory?.canRedo || editSaving || transcriptionBusy;
   [bpm, meter, key, mode].forEach((el) => {
-    el.disabled = editSaving;
+    el.disabled = editSaving || transcriptionBusy;
   });
   for (const selector of [
     "#example",
@@ -1744,14 +1780,17 @@ function refreshSelection() {
     }
   }
 }
-for (const selector of ["#staff", "#jianpu", "#piano"]) {
+let suppressNoteClick = false;
+for (const selector of ["#staff", "#piano"]) {
   $(selector).addEventListener("click", (event) => {
+    if (suppressNoteClick) { suppressNoteClick = false; return; }
     const target = (event.target as Element).closest<HTMLElement | SVGElement>(
       "[data-note]",
     );
-    if (!target) return;
-    selectedNoteIndex = Number(target.dataset.note);
-    refreshSelection();
+    if (!target || editSaving || transcriptionBusy) return;
+    const id = scoreHistory?.value[Number(target.dataset.note)]?.id;
+    if (!id) return;
+    selectNoteId(id, event.ctrlKey || event.metaKey, event.shiftKey);
     document
       .querySelectorAll(`[data-note="${selectedNoteIndex}"]`)
       .forEach((el) => {
@@ -1814,7 +1853,7 @@ function scoreEditStep() {
 }
 $<HTMLDivElement>("#piano").addEventListener("pointerdown", (event) => {
   const target = (event.target as Element).closest<SVGElement>("[data-note]");
-  if (!target) return;
+  if (!target || editSaving || transcriptionBusy || event.ctrlKey || event.metaKey) return;
   rollDrag = {
     index: Number(target.dataset.note),
     resize: event.shiftKey,
@@ -1831,8 +1870,10 @@ $("#piano").addEventListener("pointercancel", () => {
 $<HTMLDivElement>("#piano").addEventListener("pointerup", (event) => {
   const drag = rollDrag;
   rollDrag = null;
-  if (!drag || !scoreHistory || editSaving) return;
+  if (!drag || !scoreHistory || editSaving || transcriptionBusy) return;
   if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 4) return;
+  suppressNoteClick = true;
+  setTimeout(() => { suppressNoteClick = false; }, 0);
   const svg = $<HTMLDivElement>("#piano").querySelector("svg");
   const note = scoreHistory.value[drag.index];
   if (!svg || !note) return;
@@ -1844,51 +1885,31 @@ $<HTMLDivElement>("#piano").addEventListener("pointerup", (event) => {
   if (drag.resize) {
     const duration =
       Math.round((note.quantized_duration + x * metrics.endBeat) / step) * step;
-    void saveEditedNotes(
-      scoreHistory.execute({
-        type: "resize",
-        noteId: note.id,
-        duration,
-      }),
-      "时值拖动",
-    );
+    void commitEdit({ type: "resize", noteId: note.id, duration }, "时值拖动");
   } else {
     const start =
       Math.round((note.quantized_start + x * metrics.endBeat) / step) * step;
     const pitch = Math.round(
       note.pitch_midi - y * (metrics.highPitch - metrics.lowPitch + 1),
     );
-    void saveEditedNotes(
-      scoreHistory.execute({ type: "move", noteId: note.id, start, pitch }),
-      "音符拖动",
-    );
+    void commitEdit(moveSelection(scoreHistory.value, noteSelection.ids,
+      start - note.quantized_start, pitch - note.pitch_midi), "音符拖动");
   }
 });
+async function commitEdit(command: ScoreCommand, label: string) {
+  if (!scoreHistory || editSaving || transcriptionBusy) return;
+  const checkpoint = scoreHistory.checkpoint();
+  const selection = [...noteSelection.ids];
+  const updated = scoreHistory.execute(command);
+  await saveEditedNotes(updated, label, { checkpoint, selection });
+}
 async function transposeSelected(semitones: number) {
-  const current = selectedEditableNote();
-  if (!current || !scoreHistory) return;
-  const updated = scoreHistory.execute({
-    type: "move",
-    noteId: current.id,
-    start: current.quantized_start,
-    pitch: current.pitch_midi + semitones,
-  });
-  await saveEditedNotes(updated, "音高校正");
+  if (!scoreHistory || !noteSelection.ids.size) return;
+  await commitEdit(moveSelection(scoreHistory.value, noteSelection.ids, 0, semitones), "音高校正");
 }
 async function moveSelected(delta: number) {
-  const current = selectedEditableNote();
-  if (!current || !scoreHistory) return;
-  const start = Math.max(0, current.quantized_start + delta);
-  if (start === current.quantized_start) return;
-  await saveEditedNotes(
-    scoreHistory.execute({
-      type: "move",
-      noteId: current.id,
-      start,
-      pitch: current.pitch_midi,
-    }),
-    delta < 0 ? "提前起音" : "延后起音",
-  );
+  if (!scoreHistory || !noteSelection.ids.size) return;
+  await commitEdit(moveSelection(scoreHistory.value, noteSelection.ids, delta), "移动音符");
 }
 function useEditedNotes(updated: EditableNote[]) {
   const secondsPerBeat = 60 / analysis.bpm;
@@ -1903,14 +1924,20 @@ function useEditedNotes(updated: EditableNote[]) {
   }
   render();
 }
-async function saveEditedNotes(updated: EditableNote[], label: string) {
+async function saveEditedNotes(
+  updated: EditableNote[], label: string,
+  rollback?: { checkpoint: ReturnType<ScoreHistory["checkpoint"]>; selection: string[] },
+) {
   stop();
   const selectedId =
     selectedNoteIndex === null ? undefined : editableSelectionId;
   if (selectedId) {
     const index = updated.findIndex((n) => n.id === selectedId);
-    if (index >= 0) selectedNoteIndex = index;
+    selectedNoteIndex = index >= 0 ? index : null;
   }
+  noteSelection.reconcile(updated.map((note) => note.id));
+  if (selectedNoteIndex === null && noteSelection.ids.size)
+    selectedNoteIndex = updated.findIndex((note) => note.id === [...noteSelection.ids][0]);
   useEditedNotes(updated);
   if (!serverProject) {
     status(`${label}已更新`);
@@ -1929,7 +1956,13 @@ async function saveEditedNotes(updated: EditableNote[], label: string) {
     status(`${label}已保存 · 修订 ${serverProject.revision}`);
   } catch (error) {
     if (await recoverRevisionConflict(error)) return;
-    status(`保存失败：${error instanceof Error ? error.message : "未知错误"}`);
+    if (rollback && scoreHistory) {
+      scoreHistory.restore(rollback.checkpoint);
+      noteSelection.set(rollback.selection);
+      focusSelection();
+      useEditedNotes(scoreHistory.value);
+    }
+    status(`保存失败，已恢复修改前的谱面：${error instanceof Error ? error.message : "未知错误"}`);
   } finally {
     editSaving = false;
     refreshSelection();
@@ -1940,10 +1973,35 @@ let editableSelectionId: string | undefined;
 document.addEventListener("keydown", (event) => {
   if (
     (event.target as Element).closest(
-      "input, select, textarea, [contenteditable=true]",
+      "input, select, textarea, [contenteditable=true], dialog",
     )
   )
     return;
+  if (editSaving || transcriptionBusy) return;
+  const scoreFocused = Boolean((event.target as Element).closest(".score-shell, #piano"));
+  const modifier = event.ctrlKey || event.metaKey;
+  if (scoreFocused && modifier && event.key.toLowerCase() === "a") {
+    event.preventDefault();
+    noteSelection.set((scoreHistory?.value ?? []).map((note) => note.id));
+    focusSelection();
+    return;
+  }
+  if (scoreFocused && modifier && ["z", "y"].includes(event.key.toLowerCase())) {
+    event.preventDefault();
+    const redo = event.key.toLowerCase() === "y" || event.shiftKey;
+    $(redo ? "#redo" : "#undo").click();
+    return;
+  }
+  if (scoreFocused && event.key === "Escape") {
+    noteSelection.set([]);
+    focusSelection();
+    return;
+  }
+  if (scoreFocused && ["Delete", "Backspace"].includes(event.key) && noteSelection.ids.size) {
+    event.preventDefault();
+    deleteSelected();
+    return;
+  }
   if (
     ["Enter", " "].includes(event.key) &&
     (event.target as Element).closest("[data-note]")
@@ -1955,7 +2013,7 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   if (
-    selectedNoteIndex === null ||
+    !scoreFocused || selectedNoteIndex === null ||
     !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)
   )
     return;
@@ -1969,7 +2027,7 @@ document.addEventListener("keydown", (event) => {
   }
 });
 function selectedEditableNote() {
-  return selectedNoteIndex === null || editSaving
+  return selectedNoteIndex === null || editSaving || transcriptionBusy
     ? undefined
     : scoreHistory?.value[selectedNoteIndex];
 }
@@ -1981,40 +2039,29 @@ $("#move-earlier").addEventListener("click", () =>
 $("#move-later").addEventListener("click", () =>
   void moveSelected(scoreEditStep()),
 );
-$("#delete-note").addEventListener("click", () => {
-  const note = selectedEditableNote();
-  if (note && scoreHistory)
-    void saveEditedNotes(
-      scoreHistory.execute({ type: "delete", noteId: note.id }),
-      "删除",
-    );
-});
+function deleteSelected() {
+  if (!noteSelection.ids.size) return;
+  void commitEdit({ type: "batch", commands: [...noteSelection.ids].map((noteId) => ({ type: "delete", noteId })) }, "删除音符");
+}
+$("#delete-note").addEventListener("click", deleteSelected);
 $("#shorter").addEventListener("click", () => resizeSelected(-scoreEditStep()));
 $("#longer").addEventListener("click", () => resizeSelected(scoreEditStep()));
 function resizeSelected(delta: number) {
-  const note = selectedEditableNote();
-  if (note && scoreHistory)
-    void saveEditedNotes(
-      scoreHistory.execute({
-        type: "resize",
-        noteId: note.id,
-        duration: note.quantized_duration + delta,
-      }),
-      delta > 0 ? "延长" : "缩短",
-    );
+  if (!scoreHistory || !noteSelection.ids.size) return;
+  void commitEdit({ type: "batch", commands: scoreHistory.value
+    .filter((note) => noteSelection.ids.has(note.id))
+    .map((note) => ({ type: "resize", noteId: note.id, duration: note.quantized_duration + delta })) },
+    delta > 0 ? "延长" : "缩短");
 }
 $("#split").addEventListener("click", () => {
   const note = selectedEditableNote();
   if (note && scoreHistory)
-    void saveEditedNotes(
-      scoreHistory.execute({
+    void commitEdit({
         type: "split",
         noteId: note.id,
         at: note.quantized_start + note.quantized_duration / 2,
         rightId: crypto.randomUUID(),
-      }),
-      "拆分",
-    );
+      }, "拆分");
 });
 $("#merge").addEventListener("click", () => {
   const note = selectedEditableNote();
@@ -2023,22 +2070,25 @@ $("#merge").addEventListener("click", () => {
       ? undefined
       : scoreHistory?.value[selectedNoteIndex + 1];
   if (note && right && scoreHistory)
-    void saveEditedNotes(
-      scoreHistory.execute({
+    void commitEdit({
         type: "merge",
         leftId: note.id,
         rightId: right.id,
-      }),
-      "合并",
-    );
+      }, "合并");
 });
 $("#undo").addEventListener("click", () => {
-  if (scoreHistory && !editSaving)
-    void saveEditedNotes(scoreHistory.undo(), "撤销");
+  if (scoreHistory && !editSaving && !transcriptionBusy) {
+    const checkpoint = scoreHistory.checkpoint();
+    const selection = [...noteSelection.ids];
+    void saveEditedNotes(scoreHistory.undo(), "撤销", { checkpoint, selection });
+  }
 });
 $("#redo").addEventListener("click", () => {
-  if (scoreHistory && !editSaving)
-    void saveEditedNotes(scoreHistory.redo(), "重做");
+  if (scoreHistory && !editSaving && !transcriptionBusy) {
+    const checkpoint = scoreHistory.checkpoint();
+    const selection = [...noteSelection.ids];
+    void saveEditedNotes(scoreHistory.redo(), "重做", { checkpoint, selection });
+  }
 });
 function activateView(view: string) {
   document

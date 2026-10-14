@@ -26,3 +26,11 @@ docker run --rm --network host \
   -w /workspace \
   -e "SCORE_URL=${score_url}" \
   "${image}" node scripts/check-score-drafts.mjs
+
+docker run --rm --network host \
+  -v "${project_dir}:/workspace" \
+  -v "${screenshot_dir}:/artifacts" \
+  -w /workspace \
+  -e "SCORE_URL=${score_url}" \
+  -e "SCREENSHOT_DIR=/artifacts" \
+  "${image}" node scripts/check-jianpu-editor.mjs

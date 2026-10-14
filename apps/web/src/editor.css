@@ -1006,3 +1006,38 @@
     animation: none;
   }
 }
+
+/* The interactive numbered score owns its SVG geometry; legacy HTML styles stay scoped out. */
+#jianpu:has(.jp-editor-canvas) { display: block; padding: 16px 0; }
+#jianpu.hidden { display: none; }
+.jp-editor-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.jp-editor-toolbar button { padding: 5px 10px; border: 1px solid #d7cfc0; background: #fffdf8; cursor: pointer; font-size: 12px; }
+.jp-editor-toolbar output { margin-left: auto; font-size: 12px; color: #71695e; }
+.jp-editor-help, .jp-editor-hint { font: 11px/1.7 system-ui, sans-serif; color: #71695e; }
+.jp-editor-hint { display: block; min-height: 22px; color: #942f13; }
+.jp-editor-viewport { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
+.jp-editor-canvas { display: block; max-width: none !important; user-select: none; touch-action: none; }
+.jp-editor-canvas .jp-measure { display: inline; border: 0; padding: 0; }
+.jp-measure-bg { fill: #fffdf8; }
+.jp-drop-measure .jp-measure-bg { fill: #f7f4ed; }
+.jp-editor-canvas .jp-note { display: inline; color: #28241d; cursor: grab; background: none; box-shadow: none; transform: none; }
+.jp-editor-canvas .jp-note.rest { cursor: crosshair; color: #a49a8b; }
+.jp-note-hit { fill: transparent; stroke: transparent; pointer-events: all; }
+.jp-editor-canvas .jp-note.selected .jp-note-hit { fill: #f8e8df; stroke: #b24c2d; stroke-width: 1.4; }
+.jp-editor-canvas .jp-note:focus-visible .jp-note-hit { stroke: #168577; stroke-width: 2; }
+.jp-editor-canvas .jp-note.playing .jp-note-hit { fill: #d5eee7; stroke: #168577; }
+.jp-editor-canvas .jp-note.playing-rest .jp-note-hit { fill: #f4c6a8; stroke: #b24c2d; }
+.jp-digit { font: 600 25px "Times New Roman", "Songti SC", serif; text-anchor: middle; fill: currentColor; pointer-events: none; }
+.jp-octave { fill: currentColor; pointer-events: none; }
+.jp-stroke, .jp-tie-path { fill: none; stroke: currentColor; stroke-width: 1.4; pointer-events: none; }
+.jp-extension-text { font: 23px serif; fill: currentColor; text-anchor: middle; pointer-events: none; }
+.jp-bar-number, .jp-beat-number, .jp-drop-label { font: 10px system-ui, sans-serif; fill: #a69b8a; pointer-events: none; }
+.jp-drop-label { font-size: 12px; text-anchor: middle; }
+.jp-barline { stroke: #8a8174; stroke-width: 1; pointer-events: none; }
+.jp-beat-guide { stroke: #e8e0d4; stroke-dasharray: 2 5; pointer-events: none; }
+.jp-beat-number { text-anchor: middle; }
+.jp-interaction-layer { pointer-events: none; }
+.jp-drop-cursor { stroke: #b24c2d; stroke-width: 2; }
+.jp-drag-ghost { font: 600 25px serif; fill: #b24c2d; opacity: .65; text-anchor: middle; }
+.jp-selection-box { fill: #16857718; stroke: #168577; stroke-width: 1; stroke-dasharray: 4 3; }
+.jp-editor-canvas[aria-disabled="true"] { cursor: wait; }
