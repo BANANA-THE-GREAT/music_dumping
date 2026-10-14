@@ -45,6 +45,7 @@ from app.schemas import (
     ProjectSummary,
     RequantizeRequest,
     ScoreProject,
+    StructurePatch,
     UploadResponse,
 )
 from app.storage import UploadTooLargeError, remove_project_files, resolve_data_path, save_upload
@@ -874,6 +875,22 @@ def requantize_project(
 ) -> ScoreProject:
     record, project = _editable_project(project_id, request.expected_revision, session)
     return _save_project(record, requantize(project, request), session)
+
+
+@router.patch("/projects/{project_id}/structure", response_model=ScoreProject)
+def update_structure(
+    project_id: str, request: StructurePatch, session: SessionDep
+) -> ScoreProject:
+    record, project = _editable_project(project_id, request.expected_revision, session)
+    if request.meter_map is not None:
+        project.analysis.meter_map = request.meter_map
+    if request.key_map is not None:
+        project.analysis.key_map = request.key_map
+    project.pipeline.append(PipelineStep(
+        stage="edit_structure", version="1",
+        parameters=request.model_dump(exclude={"expected_revision"}, exclude_none=True),
+    ))
+    return _save_project(record, project, session)
 
 
 @router.delete("/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT)

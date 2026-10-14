@@ -6,7 +6,8 @@ from dataclasses import dataclass
 from typing import Literal, cast
 from xml.etree.ElementTree import Element, SubElement, tostring
 
-from app.schemas import PerformanceNote, ScoreNote, ScoreProject, TempoPoint
+from app.schemas import KeyPoint, PerformanceNote, ScoreNote, ScoreProject, TempoPoint
+from app.structure import Measure, key_fifths, project_measures
 from app.tempo import beat_at_ms
 
 TICKS_PER_QUARTER = 480
@@ -89,8 +90,6 @@ def project_to_midi(
     project: ScoreProject, version: Literal["score", "performance"] = "score"
 ) -> bytes:
     tempo_map = project.analysis.tempo_map
-    meter = project.analysis.meter_map[0]
-    denominator_power = int(math.log2(meter.denominator))
     track = bytearray()
     tempo_events = [
         (
@@ -105,12 +104,19 @@ def project_to_midi(
         if version == "performance"
         else _midi_events(project.notes)
     )
-    meter_event = (
-        0,
-        5,
-        b"\xff\x58\x04" + bytes((meter.numerator, denominator_power, 24, 8)),
-    )
-    combined = sorted([meter_event, *tempo_events, *events])
+    meter_events = [
+        (round(meter.beat * TICKS_PER_QUARTER), 5,
+         b"\xff\x58\x04" + bytes((meter.numerator, int(math.log2(meter.denominator)),
+                                     36 if meter.denominator == 8 and meter.numerator % 3 == 0
+                                     else 24, 8)))
+        for meter in project.analysis.meter_map
+    ]
+    key_events = [
+        (round(key.beat * TICKS_PER_QUARTER), 6,
+         b"\xff\x59\x02" + struct.pack("bB", key_fifths(key), int(key.mode == "minor")))
+        for key in project.analysis.key_map
+    ]
+    combined = sorted([*meter_events, *key_events, *tempo_events, *events])
     previous_tick = 0
     for tick, _, message in combined:
         track.extend(_variable_length(tick - previous_tick))
@@ -142,41 +148,25 @@ class XmlSegment:
     segment_index: int
 
 
-def _key_fifths(project: ScoreProject) -> int:
-    key = project.analysis.key_map[0]
-    major_tonic = (key.tonic + 3) % 12 if key.mode == "minor" else key.tonic
-    circle = (0, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10, 5)
-    index = circle.index(major_tonic)
-    return index if index <= 6 else index - 12
-
-
-def _segments(project: ScoreProject, measure_beats: float) -> list[XmlSegment]:
+def _segments(project: ScoreProject, measures: list[Measure]) -> list[XmlSegment]:
     result: list[XmlSegment] = []
     for note in sorted(project.notes, key=lambda item: (item.quantized_start, item.id)):
         start = note.quantized_start
-        remaining = note.quantized_duration
-        first = True
+        end = start + note.quantized_duration
         segment_index = 0
-        while remaining > 1e-9:
-            measure = int(start // measure_beats)
-            offset = start - measure * measure_beats
-            duration = min(remaining, measure_beats - offset)
-            remaining -= duration
-            result.append(
-                XmlSegment(
-                    measure=measure,
-                    offset=offset,
-                    duration=duration,
-                    pitch_midi=note.pitch_midi,
-                    tie_stop=not first,
-                    tie_start=remaining > 1e-9,
-                    note_id=note.id,
-                    segment_index=segment_index,
-                )
-            )
-            start += duration
-            first = False
-            segment_index += 1
+        for index, measure in enumerate(measures):
+            left, right = max(start, measure.start), min(end, measure.end)
+            if right <= left + 1e-9:
+                continue
+            cuts = [left, *[p.beat for p in project.analysis.key_map
+                           if left + 1e-9 < p.beat < right - 1e-9], right]
+            for a, b in zip(cuts, cuts[1:], strict=False):
+                result.append(XmlSegment(
+                    measure=index, offset=a - measure.start, duration=b - a,
+                    pitch_midi=note.pitch_midi, tie_stop=a > start + 1e-9,
+                    tie_start=b < end - 1e-9, note_id=note.id, segment_index=segment_index,
+                ))
+                segment_index += 1
     return result
 
 
@@ -272,51 +262,60 @@ def project_to_musicxml(project: ScoreProject) -> bytes:
     score_part = SubElement(part_list, "score-part", id="P1")
     SubElement(score_part, "part-name").text = "Melody"
     part = SubElement(root, "part", id="P1")
-    meter = project.analysis.meter_map[0]
-    measure_beats = meter.numerator * 4 / meter.denominator
-    segments = _segments(project, measure_beats)
-    tempo_events: dict[int, list[tuple[float, float]]] = {}
-    for point in project.analysis.tempo_map:
-        beat = beat_at_ms(point.time_ms, project.analysis.tempo_map)
-        measure_index = int(beat // measure_beats)
-        tempo_events.setdefault(measure_index, []).append(
-            (beat - measure_index * measure_beats, point.bpm)
-        )
-    last_measure = max(
-        max((segment.measure for segment in segments), default=0),
-        max(tempo_events, default=0),
-    )
-    by_measure = {
-        index: [segment for segment in segments if segment.measure == index]
-        for index in range(last_measure + 1)
-    }
-    for measure_index in range(last_measure + 1):
+    measures = project_measures(project)
+    segments = _segments(project, measures)
+    for measure_index, bar in enumerate(measures):
         measure = SubElement(part, "measure", number=str(measure_index + 1))
+        if bar.duration < bar.meter.numerator * 4 / bar.meter.denominator - 1e-8:
+            measure.set("implicit", "yes")
+        attributes = SubElement(measure, "attributes")
         if measure_index == 0:
-            attributes = SubElement(measure, "attributes")
             SubElement(attributes, "divisions").text = str(DIVISIONS)
-            key = SubElement(attributes, "key")
-            SubElement(key, "fifths").text = str(_key_fifths(project))
+        if measure_index == 0 or abs(bar.meter.beat - bar.start) < 1e-8:
             time = SubElement(attributes, "time")
-            SubElement(time, "beats").text = str(meter.numerator)
-            SubElement(time, "beat-type").text = str(meter.denominator)
+            SubElement(time, "beats").text = str(bar.meter.numerator)
+            SubElement(time, "beat-type").text = str(bar.meter.denominator)
+        if measure_index == 0:
             clef = SubElement(attributes, "clef")
             SubElement(clef, "sign").text = "G"
             SubElement(clef, "line").text = "2"
-        for offset, tempo in sorted(tempo_events.get(measure_index, [])):
-            _append_tempo_direction(measure, tempo, offset)
+        if not len(attributes):
+            measure.remove(attributes)
+        for point in project.analysis.tempo_map:
+            beat = beat_at_ms(point.time_ms, project.analysis.tempo_map)
+            if bar.start - 1e-8 <= beat < bar.end - 1e-8:
+                _append_tempo_direction(measure, point.bpm, beat - bar.start)
+        events: list[tuple[float, int, KeyPoint | XmlSegment]] = [
+            (point.beat - bar.start, 0, point) for point in project.analysis.key_map
+            if bar.start - 1e-8 <= point.beat < bar.end - 1e-8
+        ]
+        events.extend((segment.offset, 1, segment) for segment in segments
+                      if segment.measure == measure_index)
         cursor = 0.0
         previous_offset: float | None = None
-        for segment in by_measure[measure_index]:
-            if segment.offset > cursor:
-                _append_rest(measure, segment.offset - cursor)
-            chord = previous_offset is not None and math.isclose(
-                segment.offset, previous_offset, abs_tol=1e-9
+        for offset, _, event in sorted(events, key=lambda event: (event[0], event[1])):
+            chord = isinstance(event, XmlSegment) and previous_offset is not None and math.isclose(
+                offset, previous_offset, abs_tol=1e-9
             )
-            _append_note(measure, segment, chord=chord)
-            cursor = max(cursor, segment.offset + segment.duration)
-            previous_offset = segment.offset
-        if cursor < measure_beats:
-            _append_rest(measure, measure_beats - cursor)
+            if not chord:
+                if offset > cursor + 1e-9:
+                    _append_rest(measure, offset - cursor)
+                elif offset < cursor - 1e-9:
+                    backup = SubElement(measure, "backup")
+                    SubElement(backup, "duration").text = str(round((cursor - offset) * DIVISIONS))
+                cursor = offset
+            if isinstance(event, KeyPoint):
+                key_attributes = SubElement(measure, "attributes")
+                key = SubElement(key_attributes, "key")
+                SubElement(key, "fifths").text = str(key_fifths(event))
+                SubElement(key, "mode").text = event.mode
+                previous_offset = None
+            else:
+                _append_note(measure, event, chord=chord)
+                if not chord:
+                    cursor = offset + event.duration
+                previous_offset = offset
+        if cursor < bar.duration - 1e-9:
+            _append_rest(measure, bar.duration - cursor)
     xml = cast(bytes, tostring(root, encoding="utf-8"))
     return b'<?xml version="1.0" encoding="UTF-8"?>\n' + xml

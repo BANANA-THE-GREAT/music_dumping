@@ -131,6 +131,19 @@ export interface AudioAlignmentRequest {
   source: "manual" | "automatic" | "default";
   status: "unconfirmed" | "confirmed";
 }
+export interface TempoPoint { time_ms: number; bpm: number }
+export interface MeterPoint { beat: number; numerator: number; denominator: 2 | 4 | 8 | 16 }
+export interface KeyPoint { beat: number; tonic: number; mode: "major" | "minor" }
+export interface ScoreStructure {
+  tempo_map: TempoPoint[];
+  meter_map: MeterPoint[];
+  key_map: KeyPoint[];
+}
+export interface StructurePatch {
+  expected_revision: number;
+  meter_map?: MeterPoint[];
+  key_map?: KeyPoint[];
+}
 export interface ScoreProject {
   schema_version: "1.0";
   project_id: string;
@@ -156,10 +169,7 @@ export interface ScoreProject {
     notes_in_leading_silence: number;
     low_energy_note_count: number;
   } | null;
-  analysis: {
-    tempo_map: Array<{ time_ms: number; bpm: number }>;
-    meter_map: Array<{ beat: number; numerator: number; denominator: number }>;
-    key_map: Array<{ beat: number; tonic: number; mode: "major" | "minor" }>;
+  analysis: ScoreStructure & {
     confidence: Record<string, number>;
   };
   notes: ScoreProjectNote[];
@@ -216,6 +226,8 @@ export interface RequantizeRequest {
   strength?: number;
   offset_ms?: number;
   tempo_map?: Array<{ time_ms: number; bpm: number }>;
+  meter_map?: MeterPoint[];
+  key_map?: KeyPoint[];
 }
 export interface BoundarySuggestionReviewRequest {
   expected_revision: number;

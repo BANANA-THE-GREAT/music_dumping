@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from html import escape
-from math import ceil, isclose, log2
+from math import isclose, log2
 
 from app.schemas import MeterPoint, ScoreNote, ScoreProject
+from app.structure import at_beat, measures_until, project_measures
+from app.tempo import beat_at_ms
 
 PAGE_WIDTH = 1400
 PAGE_HEIGHT = 900
@@ -32,11 +34,24 @@ def _meter_at(project: ScoreProject, beat: float) -> MeterPoint:
 
 
 def _beat_measure_info(project: ScoreProject, beat: float) -> tuple[int, float, float]:
-    meter = _meter_at(project, beat)
-    beats_per_measure = meter.numerator * 4 / meter.denominator
-    measure = int(beat // beats_per_measure)
-    offset = beat - measure * beats_per_measure
-    return measure, offset, beats_per_measure
+    measures = measures_until(beat + 1e-6, project.analysis.meter_map)
+    bar = measures[-1]
+    return len(measures) - 1, beat - bar.start, bar.duration
+
+
+def _structure_labels(project: ScoreProject, start: float, end: float) -> list[tuple[float, str]]:
+    labels: dict[float, list[str]] = {}
+    def add(beat: float, text: str) -> None:
+        if start - 1e-8 <= beat < end - 1e-8 and beat > 0:
+            labels.setdefault(beat, []).append(text)
+    for meter in project.analysis.meter_map:
+        add(meter.beat, f"{meter.numerator}/{meter.denominator}")
+    for key in project.analysis.key_map:
+        add(key.beat, f"1 = {PITCH_CLASS_NAMES[key.tonic]}"
+            + (" 小调" if key.mode == "minor" else ""))
+    for tempo in project.analysis.tempo_map:
+        add(beat_at_ms(tempo.time_ms, project.analysis.tempo_map), f"♩ = {tempo.bpm:g}")
+    return [(beat, " · ".join(parts)) for beat, parts in sorted(labels.items())]
 
 
 def _pitch_y(pitch_midi: int, top: float) -> float:
@@ -110,13 +125,9 @@ def _draw_note(note: ScoreNote, x: float, top: float, duration_beats: float) -> 
 
 def render_staff_svg(project: ScoreProject) -> bytes:
     notes = sorted(project.notes, key=lambda note: (note.quantized_start, note.id))
-    last_beat = max(
-        (note.quantized_start + note.quantized_duration for note in notes),
-        default=BEATS_PER_MEASURE_DEFAULT,
-    )
-    meter = _meter_at(project, 0)
-    beats_per_measure = meter.numerator * 4 / meter.denominator
-    measure_count = max(1, ceil(last_beat / beats_per_measure - 1e-9))
+    bars = project_measures(project)
+    meter = bars[0].meter
+    measure_count = len(bars)
     system_count = (measure_count + MEASURES_PER_SYSTEM - 1) // MEASURES_PER_SYSTEM
     system_height = 230
     height = max(PAGE_HEIGHT, 150 + system_count * system_height)
@@ -153,13 +164,17 @@ def render_staff_svg(project: ScoreProject) -> bytes:
             )
         for measure in range(first_measure, last_measure):
             left = 150 + (measure - first_measure) * measure_width
+            bar = bars[measure]
+            for beat, label in _structure_labels(project, bar.start, bar.end):
+                content.append(_svg_text(left + (beat - bar.start) / bar.duration * measure_width,
+                                         top - 38, label, 12, anchor="start"))
             for note in notes_by_measure.get(measure, []):
-                offset = note.quantized_start - measure * beats_per_measure
+                offset = note.quantized_start - bar.start
                 note_padding = min(28.0, measure_width * 0.08)
                 x = (
                     left
                     + note_padding
-                    + (offset / beats_per_measure) * (measure_width - 2 * note_padding)
+                    + (offset / bar.duration) * (measure_width - 2 * note_padding)
                 )
                 content.append(_draw_note(note, x, top, note.quantized_duration))
         content.append(_svg_text(80, top + 4 * STAFF_LINE_GAP + 28, str(system + 1), 12))
@@ -168,8 +183,10 @@ def render_staff_svg(project: ScoreProject) -> bytes:
     return "".join(content).encode("utf-8")
 
 
-def _jianpu_pitch(pitch_midi: int, project: ScoreProject) -> tuple[int, int, int]:
-    key = project.analysis.key_map[0] if project.analysis.key_map else None
+def _jianpu_pitch(
+    pitch_midi: int, project: ScoreProject, beat: float = 0
+) -> tuple[int, int, int]:
+    key = at_beat(project.analysis.key_map, beat) if project.analysis.key_map else None
     tonic = key.tonic if key else 0
     mode = key.mode if key else "major"
     intervals = (0, 2, 4, 5, 7, 9, 11) if mode == "major" else (0, 2, 3, 5, 7, 8, 10)
@@ -185,8 +202,12 @@ def _jianpu_pitch(pitch_midi: int, project: ScoreProject) -> tuple[int, int, int
     return degree_index + 1, octave, accidental
 
 
-def _jianpu_note_text(project: ScoreProject, note: ScoreNote) -> tuple[str, int, int]:
-    degree, octave, accidental = _jianpu_pitch(note.pitch_midi, project)
+def _jianpu_note_text(
+    project: ScoreProject, note: ScoreNote, beat: float | None = None
+) -> tuple[str, int, int]:
+    degree, octave, accidental = _jianpu_pitch(
+        note.pitch_midi, project, note.quantized_start if beat is None else beat
+    )
     prefix = "♯" if accidental > 0 else "♭" if accidental < 0 else ""
     return f"{prefix}{degree}", octave, accidental
 
@@ -271,13 +292,8 @@ def _jianpu_event_positions(
 
 def render_jianpu_svg(project: ScoreProject) -> bytes:
     notes = sorted(project.notes, key=lambda note: (note.quantized_start, note.id))
-    last_beat = max(
-        (note.quantized_start + note.quantized_duration for note in notes),
-        default=BEATS_PER_MEASURE_DEFAULT,
-    )
-    meter = _meter_at(project, 0)
-    beats_per_measure = meter.numerator * 4 / meter.denominator
-    measure_count = max(1, ceil(last_beat / beats_per_measure - 1e-9))
+    bars = project_measures(project)
+    measure_count = len(bars)
     system_width = JIANPU_WIDTH - 2 * JIANPU_LEFT
     measure_layouts: list[
         tuple[
@@ -290,8 +306,8 @@ def render_jianpu_svg(project: ScoreProject) -> bytes:
         ]
     ] = []
     for measure in range(measure_count):
-        measure_start = measure * beats_per_measure
-        measure_end = measure_start + beats_per_measure
+        measure_start = bars[measure].start
+        measure_end = bars[measure].end
         measure_notes = [
             note
             for note in notes
@@ -391,12 +407,18 @@ def render_jianpu_svg(project: ScoreProject) -> bytes:
         )
         for layout, measure_width in zip(system, measure_widths, strict=True):
             measure, measure_notes, rest_ranges, note_groups, event_widths, _ = layout
-            measure_start = measure * beats_per_measure
-            measure_end = measure_start + beats_per_measure
+            measure_start = bars[measure].start
+            measure_end = bars[measure].end
+            beats_per_measure = bars[measure].duration
             positions = _jianpu_event_positions(
                 list(event_widths.items()), measure_width, beats_per_measure
             )
             content.append(f'<g data-measure="{measure + 1}">')
+            for beat, label in _structure_labels(project, measure_start, measure_end):
+                change_x = left + (beat - measure_start) / beats_per_measure * measure_width
+                content.append(f'<g data-change-beat="{beat:g}">'
+                               + _svg_text(change_x + 4, top - 52, label, 13, anchor="start")
+                               + "</g>")
             for rest_start, rest_end in rest_ranges:
                 rest_offset = round(rest_start - measure_start, 8)
                 rest_x = left + positions[rest_offset]
@@ -409,7 +431,7 @@ def render_jianpu_svg(project: ScoreProject) -> bytes:
                 segment_start = max(note.quantized_start, measure_start)
                 segment_end = min(note.quantized_start + note.quantized_duration, measure_end)
                 offset = segment_start - measure_start
-                label, octave, accidental = _jianpu_note_text(project, note)
+                label, octave, accidental = _jianpu_note_text(project, note, segment_start)
                 source_ids = escape(",".join(note.source_note_ids))
                 continuation = note.quantized_start < measure_start - 1e-8
                 group = note_groups.get(round(offset, 8), [])

@@ -677,12 +677,18 @@
             "type": "number"
           },
           "denominator": {
-            "exclusiveMinimum": 0.0,
+            "enum": [
+              2,
+              4,
+              8,
+              16
+            ],
             "title": "Denominator",
             "type": "integer"
           },
           "numerator": {
-            "exclusiveMinimum": 0.0,
+            "maximum": 16.0,
+            "minimum": 1.0,
             "title": "Numerator",
             "type": "integer"
           }
@@ -1195,6 +1201,34 @@
             "title": "Grid",
             "type": "number"
           },
+          "key_map": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/KeyPoint"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Map"
+          },
+          "meter_map": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/MeterPoint"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meter Map"
+          },
           "mode": {
             "enum": [
               "major",
@@ -1514,10 +1548,53 @@
         "title": "SourceAudio",
         "type": "object"
       },
+      "StructurePatch": {
+        "properties": {
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "key_map": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/KeyPoint"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Map"
+          },
+          "meter_map": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/MeterPoint"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meter Map"
+          }
+        },
+        "required": [
+          "expected_revision"
+        ],
+        "title": "StructurePatch",
+        "type": "object"
+      },
       "TempoPoint": {
         "properties": {
           "bpm": {
-            "exclusiveMinimum": 0.0,
+            "maximum": 300.0,
+            "minimum": 20.0,
             "title": "Bpm",
             "type": "number"
           },
@@ -2934,6 +3011,55 @@
           }
         },
         "summary": "Requantize Project"
+      }
+    },
+    "/v1/projects/{project_id}/structure": {
+      "patch": {
+        "operationId": "update_structure_v1_projects__project_id__structure_patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StructurePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScoreProject"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Structure"
       }
     },
     "/v1/uploads": {

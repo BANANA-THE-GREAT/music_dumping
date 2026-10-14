@@ -169,7 +169,9 @@ def boundary_quantized_duration(
 
 
 def requantize(project: ScoreProject, request: RequantizeRequest) -> ScoreProject:
-    tempo_map = request.tempo_map or [TempoPoint(time_ms=0, bpm=request.bpm)]
+    tempo_map = request.tempo_map or [
+        TempoPoint(time_ms=0, bpm=request.bpm), *project.analysis.tempo_map[1:]
+    ]
     offset_beats = beat_at_ms(max(0, request.offset_ms), tempo_map)
     quantized: list[ScoreNote] = []
     for performance_note in project.performance_notes or []:
@@ -222,10 +224,13 @@ def requantize(project: ScoreProject, request: RequantizeRequest) -> ScoreProjec
     )
 
     project.analysis.tempo_map = list(tempo_map)
-    project.analysis.meter_map = [
-        MeterPoint(beat=0, numerator=request.numerator, denominator=request.denominator)
+    project.analysis.meter_map = request.meter_map or [
+        MeterPoint(beat=0, numerator=request.numerator, denominator=request.denominator),
+        *project.analysis.meter_map[1:],
     ]
-    project.analysis.key_map = [KeyPoint(beat=0, tonic=request.tonic, mode=request.mode)]
+    project.analysis.key_map = request.key_map or [
+        KeyPoint(beat=0, tonic=request.tonic, mode=request.mode), *project.analysis.key_map[1:]
+    ]
     project.pipeline.append(
         PipelineStep(
             stage="requantize",
@@ -243,6 +248,8 @@ def requantize(project: ScoreProject, request: RequantizeRequest) -> ScoreProjec
                 "conflicts": len(project.quantization.conflicts),
                 "source": "performance_notes",
                 "tempo_map": [point.model_dump() for point in tempo_map],
+                "meter_map": [point.model_dump() for point in project.analysis.meter_map],
+                "key_map": [point.model_dump() for point in project.analysis.key_map],
             },
         )
     )

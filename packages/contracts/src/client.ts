@@ -12,6 +12,7 @@ import type {
   RequantizeRequest,
   ScoreProject,
   ScoreProjectNote,
+  StructurePatch,
   UploadResponse,
 } from "./index";
 export class ApiError extends Error {
@@ -90,6 +91,13 @@ export class VocalScoreApi {
   }
   getProject(id: string): Promise<ScoreProject> {
     return this.request(`/v1/projects/${id}`);
+  }
+  updateStructure(id: string, request: StructurePatch): Promise<ScoreProject> {
+    return this.request(`/v1/projects/${id}/structure`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(request),
+    });
   }
   createProject(uploadId: string): Promise<ScoreProject> {
     return this.request("/v1/projects", {

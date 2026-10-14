@@ -82,17 +82,17 @@ class JobResponse(BaseModel):
 
 class TempoPoint(BaseModel):
     time_ms: int = Field(ge=0)
-    bpm: float = Field(gt=0)
+    bpm: float = Field(ge=20, le=300, allow_inf_nan=False)
 
 
 class MeterPoint(BaseModel):
-    beat: float = Field(ge=0)
-    numerator: int = Field(gt=0)
-    denominator: int = Field(gt=0)
+    beat: float = Field(ge=0, allow_inf_nan=False)
+    numerator: int = Field(ge=1, le=16)
+    denominator: Literal[2, 4, 8, 16]
 
 
 class KeyPoint(BaseModel):
-    beat: float = Field(ge=0)
+    beat: float = Field(ge=0, allow_inf_nan=False)
     tonic: int = Field(ge=0, le=11)
     mode: Literal["major", "minor"]
 
@@ -337,7 +337,23 @@ class MelodyRequest(BaseModel):
     high_pitch: int = Field(default=84, ge=0, le=127)
 
 
-class RequantizeRequest(BaseModel):
+class StructurePatch(BaseModel):
+    expected_revision: int = Field(ge=1)
+    meter_map: list[MeterPoint] | None = None
+    key_map: list[KeyPoint] | None = None
+
+    @model_validator(mode="after")
+    def normalize_structure(self) -> "StructurePatch":
+        from app.structure import normalize_beat_map
+
+        if self.meter_map is not None:
+            self.meter_map = normalize_beat_map(self.meter_map)
+        if self.key_map is not None:
+            self.key_map = normalize_beat_map(self.key_map)
+        return self
+
+
+class RequantizeRequest(StructurePatch):
     expected_revision: int = Field(ge=1)
     bpm: float = Field(ge=20, le=300)
     numerator: int = Field(ge=1, le=16)
@@ -352,9 +368,7 @@ class RequantizeRequest(BaseModel):
 
     @model_validator(mode="after")
     def normalize_tempo_points(self) -> "RequantizeRequest":
-        if self.tempo_map is None:
-            self.tempo_map = [TempoPoint(time_ms=0, bpm=self.bpm)]
-        else:
+        if self.tempo_map is not None:
             from app.tempo import normalize_tempo_map
 
             self.tempo_map = normalize_tempo_map(self.tempo_map)
