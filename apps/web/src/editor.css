@@ -56,9 +56,38 @@
   box-shadow: 0 8px 24px #594b331a;
 }
 
-.score-tools .tabs {
-  display: grid;
+.score-view-header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid #ded6ca;
+  overflow-x: auto;
+}
+
+.score-view-header .jianpu-meta {
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+
+.score-view-header .tabs {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
   gap: 5px;
+  margin-left: auto;
+}
+
+.score-view-header button {
+  padding: 7px 10px;
+  border: 1px solid #d6cbbc;
+  background: #fffdf8;
+  color: #71695e;
+  cursor: pointer;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .playback-tools {
@@ -101,7 +130,7 @@
   font-size: 12px;
 }
 
-.score-tools .tabs .active {
+.score-view-header .tabs .active {
   color: #b24c2d;
   background: #f7e9df;
   border-color: #e6c5b3;
@@ -975,10 +1004,6 @@
     align-items: center;
     overflow-x: auto;
     padding: 8px;
-  }
-  .score-tools .tabs {
-    display: flex;
-    flex: 0 0 auto;
   }
   .playback-tools {
     display: flex;

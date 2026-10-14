@@ -274,6 +274,12 @@ const jianpuEditor = new JianpuEditor($("#jianpu"), {
   canEdit: () => !editSaving && !transcriptionBusy,
   grid: scoreEditStep,
 });
+const scoreViewHeader = document.createElement("div");
+scoreViewHeader.className = "score-view-header";
+const scoreViewTabs = $(".tabs");
+scoreViewTabs.setAttribute("aria-label", "谱面视图");
+scoreViewHeader.append($(".jianpu-meta"), scoreViewTabs);
+$(".score-shell").before(scoreViewHeader);
 let scoreHistory: ScoreHistory | null = null;
 let f0Frames: F0Frame[] = [];
 let f0ProjectId: string | null = null;
