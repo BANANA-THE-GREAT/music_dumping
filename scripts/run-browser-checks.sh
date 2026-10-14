@@ -20,3 +20,9 @@ docker run --rm --network host \
   -w /workspace \
   -e "SCORE_URL=${score_url}" \
   "${image}" node scripts/check-transcription-ui.mjs
+
+docker run --rm --network host \
+  -v "${project_dir}:/workspace" \
+  -w /workspace \
+  -e "SCORE_URL=${score_url}" \
+  "${image}" node scripts/check-score-drafts.mjs

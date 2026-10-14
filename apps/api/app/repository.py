@@ -1,8 +1,10 @@
 from uuid import uuid4
 
+from fastapi import HTTPException
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import JobRecord, UploadRecord
+from app.models import JobRecord, ProjectRecord, UploadRecord
 from app.schemas import JobCreate, JobResponse, JobStage, JobStatus, UploadResponse
 
 
@@ -31,15 +33,39 @@ def create_upload(
 
 
 def create_job(session: Session, request: JobCreate) -> JobResponse:
+    project = None
+    previous = None
+    if request.project_id:
+        project = session.scalar(
+            select(ProjectRecord).where(ProjectRecord.id == request.project_id).with_for_update()
+        )
+        if project is None:
+            raise HTTPException(status_code=404, detail="Project not found")
+        previous = session.get(JobRecord, project.job_id)
+        if previous is None or previous.upload_id != request.upload_id:
+            raise HTTPException(status_code=409, detail="Project source does not match upload")
+        if previous.status not in {JobStatus.DRAFT, JobStatus.FAILED, JobStatus.CANCELLED}:
+            raise HTTPException(
+                status_code=409, detail="Project job is already active or completed"
+            )
+        if project.document.get("engine") != "draft" or project.document.get("notes"):
+            raise HTTPException(status_code=409, detail="Only an empty draft can be transcribed")
     record = JobRecord(
         id=str(uuid4()),
         upload_id=request.upload_id,
+        project_id=request.project_id,
         status=JobStatus.QUEUED,
         stage=JobStage.QUEUED,
         progress=0,
         options=request.options.model_dump(),
     )
     session.add(record)
+    if project is not None:
+        session.flush()
+        project.job_id = record.id
+        session.flush()
+        if previous is not None and previous.status == JobStatus.DRAFT:
+            session.delete(previous)
     session.commit()
     session.refresh(record)
     return job_response(record)

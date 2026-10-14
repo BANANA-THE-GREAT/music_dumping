@@ -41,8 +41,9 @@ const KEYS = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B�
 const api = new VocalScoreApi();
 const ACTIVE_JOB_KEY = "vocal-score.active-job";
 const FAILED_JOB_KEY = "vocal-score.failed-job";
+const LAST_PROJECT_KEY = "vocal-score.last-project";
 document.querySelector<HTMLDivElement>("#app")!.innerHTML =
-  `<main><header><div><span class="eyebrow">VOCAL SCORE STUDIO</span><h1>拾音</h1></div><p>从一首歌里分离人声，自动识别速度、拍号与调性，生成可演奏的简谱和五线谱。</p></header><section class="workbench"><aside><label class="drop" id="drop"><input id="file" type="file" accept="audio/*"><span class="drop-icon">↥</span><strong>放入歌曲或人声以创建新项目</strong><small>MP3 · WAV · OGG · FLAC</small></label><audio id="audio" controls></audio><div class="field"><label>人声分离 <output id="isolateValue">82%</output></label><input id="isolate" type="range" min="0" max="100" value="82"><small>适合主唱居中的立体声歌曲</small></div><div class="field"><label>识别灵敏度</label><select id="sensitivity"><option value="0.35">均衡</option><option value="0.48">保守</option><option value="0.25">灵敏</option></select></div><button class="primary" id="transcribe" disabled>自动分析并扒谱</button><button class="ghost" id="example">载入完整示例</button><section id="task-progress" aria-label="转录任务进度"></section><p class="status" id="status" role="status">等待音频</p></aside><article><section class="analysis-panel"><div><span>速度 BPM</span><input id="bpm" type="number" min="40" max="240" value="120"><small id="bpmConfidence">待分析</small></div><div><span>拍号</span><select id="meter"><option value="4">4 / 4</option><option value="3">3 / 4</option></select><small id="meterConfidence">待分析</small></div><div><span>调性</span><section><select id="key">${KEYS.map((k, i) => `<option value="${i}">${k}</option>`).join("")}</select><select id="mode"><option value="major">大调</option><option value="minor">小调</option></select></section><small id="keyConfidence">待分析</small></div></section><div class="toolbar"><div class="actions"><button id="play" disabled>▶ 演奏</button><button id="midi" disabled>导出 MIDI</button><button id="xml" disabled>导出 MusicXML</button><button id="staff-export" disabled>导出五线谱</button><button id="jianpu-export" disabled>导出简谱</button></div></div><div class="score-shell"><div class="score-content"><div id="staff" class="score"></div><div id="jianpu" class="score hidden"></div><div class="empty" id="empty"><div>♪</div><strong>完整乐谱会出现在这里</strong><span>导入歌曲后，一次完成分离、分析与转谱</span></div></div><nav class="score-tools" aria-label="谱面工具"><div class="tabs"><button class="active" data-view="staff">五线谱</button><button data-view="jianpu">简谱</button></div></nav></div></article></section><footer>本地处理 · 不上传音频 · 自动识别结果可手动修正</footer></main>`;
+  `<main><header><div><span class="eyebrow">VOCAL SCORE STUDIO</span><h1>拾音</h1></div><p>从一首歌里分离人声，自动识别速度、拍号与调性，生成可演奏的简谱和五线谱。</p></header><section class="workbench"><aside><label class="drop" id="drop"><input id="file" type="file" accept="audio/*"><span class="drop-icon">↥</span><strong>放入歌曲或人声以创建新项目</strong><small>MP3 · WAV · OGG · FLAC</small></label><audio id="audio" controls></audio><div class="field"><label>人声分离 <output id="isolateValue">82%</output></label><input id="isolate" type="range" min="0" max="100" value="82"><small>适合主唱居中的立体声歌曲</small></div><div class="field"><label>识别灵敏度</label><select id="sensitivity"><option value="0.35">均衡</option><option value="0.48">保守</option><option value="0.25">灵敏</option></select></div><button class="primary" id="transcribe" disabled>开始扒谱</button><button class="ghost" id="example">载入完整示例</button><section id="task-progress" aria-label="转录任务进度"></section><p class="status" id="status" role="status">等待音频</p></aside><article><section class="analysis-panel"><div><span>速度 BPM</span><input id="bpm" type="number" min="40" max="240" value="120"><small id="bpmConfidence">待分析</small></div><div><span>拍号</span><select id="meter"><option value="4">4 / 4</option><option value="3">3 / 4</option></select><small id="meterConfidence">待分析</small></div><div><span>调性</span><section><select id="key">${KEYS.map((k, i) => `<option value="${i}">${k}</option>`).join("")}</select><select id="mode"><option value="major">大调</option><option value="minor">小调</option></select></section><small id="keyConfidence">待分析</small></div></section><div class="toolbar"><div class="actions"><button id="play" disabled>▶ 演奏</button><button id="midi" disabled>导出 MIDI</button><button id="xml" disabled>导出 MusicXML</button><button id="staff-export" disabled>导出五线谱</button><button id="jianpu-export" disabled>导出简谱</button></div></div><div class="score-shell"><div class="score-content"><div id="staff" class="score"></div><div id="jianpu" class="score hidden"></div><div class="empty" id="empty"><div>♪</div><strong>完整乐谱会出现在这里</strong><span>新建谱面后，点击“开始扒谱”生成音符</span></div></div><nav class="score-tools" aria-label="谱面工具"><div class="tabs"><button class="active" data-view="staff">五线谱</button><button data-view="jianpu">简谱</button></div></nav></div></article></section><footer>本地处理 · 不上传音频 · 自动识别结果可手动修正</footer></main>`;
 const staffExportButton = document.querySelector<HTMLButtonElement>("#staff-export")!;
 staffExportButton.insertAdjacentHTML(
   "beforebegin",
@@ -164,9 +165,10 @@ document
     `<div class="recent-projects"><button id="project-picker" type="button" aria-haspopup="dialog">项目 / 谱面</button></div><dialog id="project-dialog" aria-labelledby="project-dialog-title"><div class="project-dialog-content"><header><strong id="project-dialog-title">项目 / 谱面</strong><div class="dialog-title-actions"><button id="refresh-projects" type="button" title="刷新项目" aria-label="刷新项目">↻</button><button id="bulk-delete-projects" type="button" title="批量删除谱面" aria-label="批量删除谱面" disabled>⌫</button><button id="close-project-dialog" type="button" title="关闭" aria-label="关闭">×</button></div></header><div id="project-list" class="project-list"></div><select id="recent-project" class="project-selection-proxy" multiple aria-hidden="true" tabindex="-1"><option value="">选择已保存项目…</option></select><button id="rename-project" class="hidden" type="button" title="重命名项目" disabled>项目名</button><button id="rename-score" class="hidden" type="button" title="重命名谱面" disabled>谱名</button><button id="delete-project" class="hidden" type="button" title="删除谱面" disabled>删除</button><div class="project-upload" aria-label="创建新项目"></div></div></dialog>`,
   );
 document.querySelector(".project-upload")!.append(document.querySelector("#drop")!);
-$("#project-picker").addEventListener("click", () =>
-  $<HTMLDialogElement>("#project-dialog").showModal(),
-);
+$("#project-picker").addEventListener("click", () => {
+  $<HTMLDialogElement>("#project-dialog").showModal();
+  void refreshProjects();
+});
 $("#close-project-dialog").addEventListener("click", () =>
   $<HTMLDialogElement>("#project-dialog").close(),
 );
@@ -187,6 +189,7 @@ $("#project-list").addEventListener("change", (event) => {
     ![...$<HTMLSelectElement>("#recent-project").selectedOptions].some((item) => item.value);
 });
 $("#project-list").addEventListener("click", (event) => {
+  if (transcriptionBusy) return;
   const projectAction = (event.target as HTMLElement).closest<HTMLButtonElement>(
     "[data-project-action]",
   );
@@ -373,6 +376,7 @@ async function load(file: File) {
   activeUploadId = null;
   activeUploadName = null;
   serverProject = null;
+  localStorage.removeItem(LAST_PROJECT_KEY);
   syncQuantization(null);
   clearF0Evidence();
   vocalPreview.setSource(URL.createObjectURL(file));
@@ -508,6 +512,10 @@ async function runLocal() {
 }
 function applyApiProject(project: ApiScoreProject) {
   stop();
+  localStorage.setItem(LAST_PROJECT_KEY, project.project_id);
+  $("#project-picker").textContent =
+    `${project.project_name ?? "未命名项目"} / ${project.score_name ?? "未命名谱面"}`;
+  localOriginalNotes = [];
   activeUploadId = project.project_group_id ?? activeUploadId;
   activeUploadName = project.project_name ?? project.source.file_name;
   selectedNoteIndex = null;
@@ -609,6 +617,11 @@ function renderBoundaryReview() {
     .forEach((button) => (button.disabled = editSaving || transcriptionBusy));
 }
 async function loadServerAudio(project: ApiScoreProject) {
+  sourceBuffer = null;
+  sourceFile = null;
+  transcribe.disabled = true;
+  const canvas = $<HTMLCanvasElement>("#waveform");
+  canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
   const url = api.audioUrl(project.project_id);
   sourceAudioUrl = url;
   vocalsAudioUrl = project.source.vocal_object_key ? api.audioUrl(project.project_id, "vocals") : "";
@@ -620,18 +633,27 @@ async function loadServerAudio(project: ApiScoreProject) {
     const response = await fetch(url);
     if (!response.ok) throw new Error("源音频不可用");
     const bytes = await response.arrayBuffer();
-    const decoded = await new AudioContext().decodeAudioData(bytes.slice(0));
-    if (serverProject?.project_id !== project.project_id) return;
+    const context = new AudioContext();
+    let decoded: AudioBuffer;
+    try {
+      decoded = await context.decodeAudioData(bytes.slice(0));
+    } finally {
+      await context.close();
+    }
+    if (serverProject?.project_id !== project.project_id) return false;
     sourceFile = new File([bytes], project.source.file_name, {
       type: response.headers.get("content-type") || "audio/wav",
     });
     sourceBuffer = decoded;
     transcribe.disabled = transcriptionBusy;
     drawWaveform($<HTMLCanvasElement>("#waveform"), sourceBuffer);
+    return true;
   } catch {
+    if (serverProject?.project_id !== project.project_id) return false;
     sourceBuffer = null;
     sourceFile = null;
     transcribe.disabled = true;
+    return false;
   }
 }
 async function loadF0Evidence(project: ApiScoreProject) {
@@ -677,7 +699,14 @@ async function runServer(quality: "demo" | "high" | "experimental") {
   }
   taskProgress.start("prepare", "正在提交处理任务");
   status("已进入后端处理队列…");
-  const submitted = await api.createJob(uploadId, quality);
+  if (serverProject?.engine !== "draft") {
+    serverProject = await api.createProject(uploadId);
+    applyApiProject(serverProject);
+    sync();
+    await Promise.all([refreshProjects(), render()]);
+  }
+  checkTaskCancelled();
+  const submitted = await api.createJob(uploadId, quality, serverProject.project_id);
   localStorage.setItem(ACTIVE_JOB_KEY, submitted.id);
   activeJobId = submitted.id;
   await cancelSubmittedJob(submitted.id);
@@ -696,32 +725,22 @@ async function createScoreFromUpload(uploadId: string) {
   setTranscriptionBusy(true);
   $<HTMLDialogElement>("#project-dialog").close();
   taskProgress.reset();
-  taskProgress.start("prepare", "正在提交处理任务");
+  $("#cancel-job").classList.add("hidden");
   try {
-    status("正在用项目音频创建谱面…");
-    const engine = $<HTMLSelectElement>("#engine").value;
-    const quality = engine === "server-experimental"
-      ? "experimental"
-      : engine === "server-demo"
-        ? "demo"
-        : "high";
-    const submitted = await api.createJob(uploadId, quality);
-    localStorage.setItem(ACTIVE_JOB_KEY, submitted.id);
-    activeJobId = submitted.id;
-    await cancelSubmittedJob(submitted.id);
-    const job = await waitForServerJob(submitted.id);
-    if (!job.project_id) throw new Error("后端未返回乐谱项目");
-    serverProject = await api.getProject(job.project_id);
+    status("正在创建谱面…");
+    serverProject = await api.createProject(uploadId);
     applyApiProject(serverProject);
-    await Promise.all([loadServerAudio(serverProject), loadF0Evidence(serverProject)]);
+    clearF0Evidence();
     sync();
-    await render();
-    taskProgress.complete();
-    await refreshProjects();
-    status(`已生成谱面 · ${serverProject.notes.length} 个音符`);
+    status(`已创建 ${serverProject.score_name}，正在加载原始音频…`);
+    const [audioLoaded] = await Promise.all([
+      loadServerAudio(serverProject), refreshProjects(), render(),
+    ]);
+    status(audioLoaded
+      ? `已创建 ${serverProject.score_name} · 点击“开始扒谱”识别旋律`
+      : `谱面已保存，但原始音频加载失败，请重新打开谱面重试`);
   } catch (error) {
     if (handleCancellation(error)) return;
-    taskProgress.fail(error instanceof Error ? error.message : "未知错误");
     status(`创建谱面失败：${error instanceof Error ? error.message : "未知错误"}`);
   } finally {
     setTranscriptionBusy(false);
@@ -804,9 +823,13 @@ async function resumeActiveJob() {
   const jobId = localStorage.getItem(ACTIVE_JOB_KEY);
   if (!jobId) return;
   setTranscriptionBusy(true);
+  activeJobId = jobId;
   taskProgress.start("prepare", "正在恢复任务进度");
   try {
     status("正在恢复未完成任务…");
+    const current = await api.getJob(jobId);
+    if (current.project_id) await openSavedProject(current.project_id, false);
+    taskProgress.start("prepare", "正在恢复任务进度");
     const job = await waitForServerJob(jobId);
     if (!job.project_id) throw new Error("恢复的任务没有乐谱项目");
     serverProject = await api.getProject(job.project_id);
@@ -818,11 +841,14 @@ async function resumeActiveJob() {
     sync();
     await render();
     taskProgress.complete();
+    await refreshProjects();
     status(
       `任务已恢复 · ${serverProject.source.file_name} · ${serverProject.notes.length} 个音符`,
     );
   } catch (error) {
     if (handleCancellation(error)) return;
+    if (error instanceof ApiError && error.status === 404)
+      localStorage.removeItem(ACTIVE_JOB_KEY);
     taskProgress.fail(error instanceof Error ? error.message : "未知错误");
     status(
       `任务恢复失败：${error instanceof Error ? error.message : "未知错误"}`,
@@ -876,14 +902,13 @@ function renderProjectCatalog(projects: ProjectCatalogSummary[]) {
         (score): score is ProjectCatalogSummary & { project_id: string } =>
           Boolean(score.project_id),
       );
-      const scoreRows = generatedScores.length
-        ? generatedScores
+      const scoreRows = generatedScores
           .map(
             (score) =>
-              `<div class="score-row"><label class="score-select"><input data-score-select="${escapeHtml(score.project_id)}" type="checkbox" aria-label="选择 ${escapeHtml(score.score_name || "未命名谱面")}"></label><button class="score-option${score.project_id === serverProject?.project_id ? " selected" : ""}" data-score-id="${escapeHtml(score.project_id)}" type="button"><span class="score-name">${escapeHtml(score.score_name || "未命名谱面")}</span><small>${escapeHtml(score.engine || "未知引擎")} · ${score.note_count} 音符</small></button><span class="row-actions"><button data-score-action="edit" data-score-id="${escapeHtml(score.project_id)}" type="button" title="修改谱面名称" aria-label="修改谱面名称">✎</button><button data-score-action="delete" data-score-id="${escapeHtml(score.project_id)}" type="button" title="删除谱面" aria-label="删除谱面">⌫</button></span></div>`,
+              `<div class="score-row"><label class="score-select"><input data-score-select="${escapeHtml(score.project_id)}" type="checkbox" aria-label="选择 ${escapeHtml(score.score_name || "未命名谱面")}"></label><button class="score-option${score.project_id === serverProject?.project_id ? " selected" : ""}" data-score-id="${escapeHtml(score.project_id)}" type="button"><span class="score-name">${escapeHtml(score.score_name || "未命名谱面")}</span><small>${score.engine === "draft" ? "草稿 · 尚未生成音符" : `${escapeHtml(score.engine || "未知引擎")} · ${score.note_count} 音符`}</small></button><span class="row-actions"><button data-score-action="edit" data-score-id="${escapeHtml(score.project_id)}" type="button" title="修改谱面名称" aria-label="修改谱面名称">✎</button><button data-score-action="delete" data-score-id="${escapeHtml(score.project_id)}" type="button" title="删除谱面" aria-label="删除谱面">⌫</button></span></div>`,
           )
-          .join("")
-        : `<button class="create-score" type="button" data-create-score="${escapeHtml(scores[0].upload_id)}" ${transcriptionBusy ? "disabled" : ""}>新建谱面</button>`;
+          .join("") +
+          `<button class="create-score" type="button" data-create-score="${escapeHtml(scores[0].upload_id)}" ${transcriptionBusy ? "disabled" : ""}>新建谱面</button>`;
       return `<details class="project-card" data-project-group="${escapeHtml(groupId)}"${open}><summary><span class="project-name">${escapeHtml(projectName)}</span><small>${generatedScores.length} 份谱面</small><span class="row-actions"><button data-project-action="edit" type="button" title="修改项目名称" aria-label="修改项目名称">✎</button><button data-project-action="delete" type="button" title="删除项目" aria-label="删除项目">⌫</button></span></summary><div class="score-list">${scoreRows}</div></details>`;
     })
     .join("");
@@ -976,6 +1001,7 @@ async function deleteProjectGroup(uploadId: string, projectIds: string[]) {
 }
 function clearLoadedProject() {
   stop();
+  localStorage.removeItem(LAST_PROJECT_KEY);
   serverProject = null;
   activeUploadId = null;
   activeUploadName = null;
@@ -1002,19 +1028,24 @@ async function openSavedProject(projectId: string, closeDialog = true) {
     activeUploadId = serverProject.project_group_id ?? null;
     activeUploadName = serverProject.project_name ?? serverProject.source.file_name;
     applyApiProject(serverProject);
-    await Promise.all([
+    const [audioLoaded] = await Promise.all([
       loadServerAudio(serverProject),
       loadF0Evidence(serverProject),
     ]);
     sync();
     render();
     status(
-      `已恢复 ${serverProject.source.file_name} · 修订 ${serverProject.revision}`,
+      audioLoaded
+        ? `已恢复 ${serverProject.score_name} · 修订 ${serverProject.revision}`
+        : "谱面已打开，但原始音频加载失败，请重新打开谱面重试",
     );
     $("#project-picker").textContent =
       `${serverProject.project_name ?? "未命名项目"} / ${serverProject.score_name ?? "未命名谱面"}`;
     if (closeDialog) $<HTMLDialogElement>("#project-dialog").close();
   } catch (error) {
+    if (error instanceof ApiError && error.status === 404 &&
+        localStorage.getItem(LAST_PROJECT_KEY) === projectId)
+      localStorage.removeItem(LAST_PROJECT_KEY);
     if (await recoverRevisionConflict(error)) return;
     status(
       `恢复失败：${error instanceof Error ? error.message : "未知错误"}`,
@@ -1434,6 +1465,7 @@ $("#example").addEventListener("click", () => {
   selectedNoteIndex = null;
   taskProgress.reset();
   serverProject = null;
+  localStorage.removeItem(LAST_PROJECT_KEY);
   syncQuantization(null);
   clearF0Evidence();
   rawNotes = demoNotes();
@@ -2355,9 +2387,10 @@ $("#jianpu-export").addEventListener("click", async () => {
 $<HTMLButtonElement>("#retry-job").disabled =
   !localStorage.getItem(FAILED_JOB_KEY);
 void refreshProjects();
-const initialProjectId = new URLSearchParams(window.location.search).get("project");
-if (initialProjectId) {
-  void openSavedProject(initialProjectId, false);
-} else {
+const initialProjectId = new URLSearchParams(window.location.search).get("project")
+  || localStorage.getItem(LAST_PROJECT_KEY);
+if (localStorage.getItem(ACTIVE_JOB_KEY)) {
   void resumeActiveJob();
+} else if (initialProjectId) {
+  void openSavedProject(initialProjectId, false);
 }

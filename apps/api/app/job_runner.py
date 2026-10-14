@@ -221,6 +221,20 @@ def _complete(job_id: str, document: ScoreProject) -> None:
         document.project_group_id = upload.id
         document.project_name = upload.project_name or audio_name
         document.score_name = f"{audio_name}-{attempt_count + 1}"
+        draft = None
+        if job.project_id:
+            draft = session.scalar(
+                select(ProjectRecord)
+                .where(ProjectRecord.id == job.project_id)
+                .with_for_update()
+            )
+            if draft is None or draft.job_id != job.id:
+                raise InterruptedError("Draft no longer belongs to this task")
+            saved = ScoreProject.model_validate(draft.document)
+            document.project_id = saved.project_id
+            document.score_name = saved.score_name
+            document.audio_alignment = saved.audio_alignment
+            document.revision = draft.revision + 1
         result = cast(
             CursorResult[Any],
             session.execute(
@@ -239,12 +253,16 @@ def _complete(job_id: str, document: ScoreProject) -> None:
         )
         if result.rowcount != 1:
             raise InterruptedError("Task cancelled")
-        session.add(
-            ProjectRecord(
-                id=document.project_id,
-                job_id=job_id,
-                revision=document.revision,
-                document=document.model_dump(mode="json"),
+        if draft is not None:
+            draft.revision = document.revision
+            draft.document = document.model_dump(mode="json")
+        else:
+            session.add(
+                ProjectRecord(
+                    id=document.project_id,
+                    job_id=job_id,
+                    revision=document.revision,
+                    document=document.model_dump(mode="json"),
+                )
             )
-        )
         session.commit()

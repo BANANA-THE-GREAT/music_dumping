@@ -1,6 +1,7 @@
 export type JobStatus =
-  "queued" | "running" | "completed" | "failed" | "cancelling" | "cancelled";
+  "draft" | "queued" | "running" | "completed" | "failed" | "cancelling" | "cancelled";
 export type JobStage =
+  | "draft"
   | "queued"
   | "preprocessing"
   | "separating"
@@ -226,6 +227,7 @@ export interface MelodyOptions {
   high_pitch: number;
 }
 export const JOB_STAGE_LABELS: Record<JobStage, string> = {
+  draft: "尚未开始扒谱",
   queued: "等待处理",
   preprocessing: "标准化音频",
   separating: "分离人声",

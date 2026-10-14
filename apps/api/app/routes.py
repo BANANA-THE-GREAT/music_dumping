@@ -39,6 +39,7 @@ from app.schemas import (
     PipelineStep,
     ProjectBulkDeleteRequest,
     ProjectCatalogSummary,
+    ProjectCreate,
     ProjectPatch,
     ProjectRenameRequest,
     ProjectSummary,
@@ -141,6 +142,7 @@ def job_events(job_id: str, session: SessionDep) -> StreamingResponse:
                     yield f"event: progress\ndata: {payload}\n\n"
                     last_payload = payload
                 if record.status in {
+                    JobStatus.DRAFT,
                     JobStatus.COMPLETED,
                     JobStatus.FAILED,
                     JobStatus.CANCELLED,
@@ -156,7 +158,7 @@ def cancel_job(job_id: str, session: SessionDep) -> JobResponse:
     record = session.scalar(select(JobRecord).where(JobRecord.id == job_id).with_for_update())
     if record is None:
         raise HTTPException(status_code=404, detail="Job not found")
-    if record.status in {JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED}:
+    if record.status not in {JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.CANCELLING}:
         raise HTTPException(status_code=409, detail="Job is already terminal")
     record.status = JobStatus.CANCELLED
     record.stage = JobStage.CANCELLED
@@ -174,11 +176,67 @@ def retry_job(job_id: str, session: SessionDep) -> JobResponse:
     if previous.status not in {JobStatus.FAILED, JobStatus.CANCELLED}:
         raise HTTPException(status_code=409, detail="Only failed or cancelled jobs can be retried")
     options = {**previous.options, "auto_start": True}
-    request = JobCreate(upload_id=previous.upload_id, options=options)
+    request = JobCreate(
+        upload_id=previous.upload_id, project_id=previous.project_id, options=options
+    )
     response = create_job(session, request)
     if request.options.auto_start:
         dispatch_job(response.id)
     return response
+
+
+@router.post("/projects", response_model=ScoreProject, status_code=status.HTTP_201_CREATED)
+def create_draft_project(request: ProjectCreate, session: SessionDep) -> ScoreProject:
+    # Serialize naming within an upload, including drafts created in other tabs.
+    upload = session.scalar(
+        select(UploadRecord).where(UploadRecord.id == request.upload_id).with_for_update()
+    )
+    if upload is None:
+        raise HTTPException(status_code=404, detail="Upload not found")
+    records = session.scalars(
+        select(ProjectRecord)
+        .join(JobRecord, ProjectRecord.job_id == JobRecord.id)
+        .where(JobRecord.upload_id == upload.id)
+    ).all()
+    audio_name = upload.file_name.rsplit(".", 1)[0] or upload.file_name
+    names = {record.document.get("score_name") for record in records}
+    number = len(records) + 1
+    while f"{audio_name}-{number}" in names:
+        number += 1
+    project = ScoreProject.model_validate({
+        "project_id": str(uuid4()),
+        "project_group_id": upload.id,
+        "project_name": upload.project_name or audio_name,
+        "score_name": f"{audio_name}-{number}",
+        "engine": "draft",
+        "source": {
+            "file_name": upload.file_name,
+            "duration_ms": 0,
+            "audio_object_key": upload.object_key,
+        },
+        "analysis": {
+            "tempo_map": [{"time_ms": 0, "bpm": 120}],
+            "meter_map": [{"beat": 0, "numerator": 4, "denominator": 4}],
+            "key_map": [{"beat": 0, "tonic": 0, "mode": "major"}],
+            "confidence": {},
+        },
+        "notes": [],
+        "pipeline": [],
+        "revision": 1,
+    })
+    # A draft reserves the existing score/job/source relationship, but is never dispatched.
+    job = JobRecord(
+        id=str(uuid4()), upload_id=upload.id, project_id=project.project_id,
+        status=JobStatus.DRAFT, stage=JobStage.DRAFT, progress=0, options={},
+    )
+    session.add(job)
+    session.flush()
+    session.add(ProjectRecord(
+        id=project.project_id, job_id=job.id, revision=1,
+        document=project.model_dump(mode="json"),
+    ))
+    session.commit()
+    return project
 
 
 @router.get("/projects/{project_id}", response_model=ScoreProject)
@@ -521,9 +579,16 @@ def stream_project_f0(project_id: str, session: SessionDep, settings: SettingsDe
 def _editable_project(
     project_id: str, expected_revision: int, session: Session
 ) -> tuple[ProjectRecord, ScoreProject]:
-    record = session.get(ProjectRecord, project_id)
+    record = session.scalar(
+        select(ProjectRecord).where(ProjectRecord.id == project_id).with_for_update()
+    )
     if record is None:
         raise HTTPException(status_code=404, detail="Project not found")
+    job = session.get(JobRecord, record.job_id)
+    if job is not None and job.status in {
+        JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.CANCELLING
+    }:
+        raise HTTPException(status_code=409, detail={"code": "PROJECT_JOB_RUNNING"})
     if record.revision != expected_revision:
         raise HTTPException(
             status_code=409,

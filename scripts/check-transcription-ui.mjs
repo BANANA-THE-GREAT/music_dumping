@@ -58,6 +58,7 @@ const project = {
 };
 let job,
   events,
+  draftProject,
   cancels = 0,
   uploads = 0;
 const server = http.createServer((req, res) => {
@@ -69,6 +70,10 @@ const server = http.createServer((req, res) => {
   };
   if (path === "/api/v1/project-catalog")
     return json([
+      ...(draftProject ? [{
+        ...draftProject, upload_id: "preview-upload", file_name: "preview-test.wav",
+        note_count: 0, updated_at: new Date().toISOString(),
+      }] : []),
       {
         project_id: project.project_id,
         project_group_id: "preview-group",
@@ -98,8 +103,13 @@ const server = http.createServer((req, res) => {
           }]
         : []),
     ]);
+  if (path === "/api/v1/projects" && req.method === "POST") {
+    draftProject = { ...project, project_id: "preview-draft", engine: "draft", notes: [] };
+    return json(draftProject, 201);
+  }
+  if (path === "/api/v1/projects/preview-draft") return json(draftProject);
   if (path === "/api/v1/projects/preview-test") return json(project);
-  if (path === "/api/v1/projects/preview-test/audio") {
+  if (path === "/api/v1/projects/preview-test/audio" || path === "/api/v1/projects/preview-draft/audio") {
     res.writeHead(200, { "content-type": "audio/wav" });
     res.end(wav);
     return;
@@ -244,7 +254,7 @@ try {
   assert.equal(uploads, 1);
   assert.equal(await page.locator("#project-picker").innerText(), "local-preview");
   await page.click("#project-picker");
-  assert.equal(await page.locator(".empty-score-list").innerText(), "尚未生成谱面");
+  assert.equal(await page.locator('[data-create-score="test-upload"]').innerText(), "新建谱面");
   await page.click("#close-project-dialog");
   await page.click("#transcribe");
   await page.waitForFunction(

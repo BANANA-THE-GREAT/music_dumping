@@ -16,6 +16,7 @@ class ReadinessResponse(HealthResponse):
 
 
 class JobStatus(StrEnum):
+    DRAFT = "draft"
     QUEUED = "queued"
     RUNNING = "running"
     COMPLETED = "completed"
@@ -25,6 +26,7 @@ class JobStatus(StrEnum):
 
 
 class JobStage(StrEnum):
+    DRAFT = "draft"
     QUEUED = "queued"
     PREPROCESSING = "preprocessing"
     SEPARATING = "separating"
@@ -56,7 +58,12 @@ class JobOptions(BaseModel):
 
 class JobCreate(BaseModel):
     upload_id: str
+    project_id: str | None = None
     options: JobOptions = Field(default_factory=JobOptions)
+
+
+class ProjectCreate(BaseModel):
+    upload_id: str
 
 
 class JobResponse(BaseModel):

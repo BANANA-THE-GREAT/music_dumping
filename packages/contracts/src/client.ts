@@ -68,12 +68,14 @@ export class VocalScoreApi {
   createJob(
     uploadId: string,
     quality: "demo" | "high" | "experimental" = "demo",
+    projectId?: string,
   ): Promise<JobResponse> {
     return this.request("/v1/jobs", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         upload_id: uploadId,
+        project_id: projectId,
         options:
           quality === "experimental"
             ? { separator: "demucs", transcriber: "game_f0" }
@@ -88,6 +90,13 @@ export class VocalScoreApi {
   }
   getProject(id: string): Promise<ScoreProject> {
     return this.request(`/v1/projects/${id}`);
+  }
+  createProject(uploadId: string): Promise<ScoreProject> {
+    return this.request("/v1/projects", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ upload_id: uploadId }),
+    });
   }
   listProjects(): Promise<ProjectSummary[]> {
     return this.request("/v1/projects");

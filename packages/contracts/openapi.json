@@ -427,6 +427,17 @@
           "options": {
             "$ref": "#/components/schemas/JobOptions"
           },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
           "upload_id": {
             "title": "Upload Id",
             "type": "string"
@@ -563,6 +574,7 @@
       },
       "JobStage": {
         "enum": [
+          "draft",
           "queued",
           "preprocessing",
           "separating",
@@ -578,6 +590,7 @@
       },
       "JobStatus": {
         "enum": [
+          "draft",
           "queued",
           "running",
           "completed",
@@ -951,6 +964,19 @@
           "updated_at"
         ],
         "title": "ProjectCatalogSummary",
+        "type": "object"
+      },
+      "ProjectCreate": {
+        "properties": {
+          "upload_id": {
+            "title": "Upload Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "upload_id"
+        ],
+        "title": "ProjectCreate",
         "type": "object"
       },
       "ProjectPatch": {
@@ -1993,6 +2019,42 @@
           }
         },
         "summary": "List Projects"
+      },
+      "post": {
+        "operationId": "create_draft_project_v1_projects_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScoreProject"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Draft Project"
       }
     },
     "/v1/projects/bulk-delete": {
