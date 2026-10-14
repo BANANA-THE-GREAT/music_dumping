@@ -84,9 +84,20 @@ export function layoutJianpu(notes: ScoreNote[], availableWidth: number, beats: 
     const positions = [...new Set([start, start + duration, ...parts.map((part) => part.start), ...bar.changes.map((event) => event.beat)])].sort((a, b) => a - b);
     const voices = new Map<number, number>();
     for (const part of parts) voices.set(part.start, (voices.get(part.start) ?? 0) + 1);
+    const octaveClearance = Math.max(0, ...parts.map((part) => {
+      if (part.index === null) return 0;
+      const note = notes[part.index];
+      return structure ? Math.floor((note.pitchMidi - 60 - atBeat(structure.key_map, part.start).tonic) / 12)
+        : note.octave;
+    })) * 5;
+    const hasTie = parts.some((part) => part.index !== null &&
+      (part.continues || part.start > notes[part.index].startBeat + 1e-8));
+    const changeClearance = Math.max(0, bar.changes.filter((event) => event.beat > 0).length - 1) * 13;
+    const noteTop = 32 + octaveClearance + changeClearance + (hasTie ? 20 : 0);
     return { parts, positions, start, duration, changes: bar.changes,
+      noteTop,
       beatUnit: 4 / bar.meter.denominator, width: Math.max(210, positions.length * 34 + PADDING * 2),
-      height: Math.max(124, 88 + Math.max(1, ...voices.values()) * 44) };
+      height: Math.max(124, noteTop + 56 + Math.max(1, ...voices.values()) * 44) };
   });
   const width = Math.max(300, availableWidth, ...prepared.map((measure) => measure.width));
   const measures: JianpuMeasure[] = [];
@@ -101,6 +112,7 @@ export function layoutJianpu(notes: ScoreNote[], availableWidth: number, beats: 
     }
     const row = prepared.slice(offset, offset + count);
     const height = Math.max(...row.map((measure) => measure.height));
+    const noteTop = Math.max(...row.map((measure) => measure.noteTop));
     let x = 0;
     for (const item of row) {
       const measureWidth = item.width + (width - used) / count;
@@ -119,7 +131,7 @@ export function layoutJianpu(notes: ScoreNote[], availableWidth: number, beats: 
         lanes.set(part.start, lane + 1);
         const left = xAtBeat(measure, part.start);
         const right = xAtBeat(measure, part.start + part.duration);
-        measure.glyphs.push({ ...part, x: left - 12, y: rowY + 32 + lane * 44,
+        measure.glyphs.push({ ...part, x: left - 12, y: rowY + noteTop + lane * 44,
           width: Math.max(24, right - left - 2), height: 42 });
       }
       measures.push(measure);

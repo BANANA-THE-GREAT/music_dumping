@@ -1054,7 +1054,7 @@
 .jp-editor-canvas .jp-note.playing-rest .jp-note-hit { fill: #f4c6a8; stroke: #b24c2d; }
 .jp-digit { font: 600 25px "Times New Roman", "Songti SC", serif; text-anchor: middle; fill: currentColor; pointer-events: none; }
 .jp-octave { fill: currentColor; pointer-events: none; }
-.jp-stroke, .jp-tie-path { fill: none; stroke: currentColor; stroke-width: 1.4; pointer-events: none; }
+.jp-stroke { fill: none; stroke: currentColor; stroke-width: 1.4; pointer-events: none; }
 .jp-extension-text { font: 23px serif; fill: currentColor; text-anchor: middle; pointer-events: none; }
 .jp-bar-number, .jp-beat-number, .jp-drop-label { font: 10px system-ui, sans-serif; fill: #a69b8a; pointer-events: none; }
 .jp-drop-label { font-size: 12px; text-anchor: middle; }
@@ -1082,3 +1082,7 @@
 #structure-result { display: block; padding-top: 8px; font-size: 12px; color: #71695e; }
 .jp-change-label { font: 10px system-ui, sans-serif; fill: #942f13; pointer-events: none; }
 @media (max-width: 1100px) { .structure-columns { grid-template-columns: 1fr; } }
+
+.jp-tie-layer { pointer-events: none; color: #28241d; }
+.jp-tie-path { fill: currentColor; stroke: none; }
+.jp-tie-path.selected { color: #b24c2d; }

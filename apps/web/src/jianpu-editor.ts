@@ -1,6 +1,7 @@
 import type { ScoreStructure } from "@vocal-score/contracts";
 import { atBeat } from "./score-structure";
 import { decorateNote } from "./music";
+import { layoutJianpuTies } from "./jianpu-ties";
 import type { ScoreNote } from "./types";
 import { beatAtPoint, intersectingNotes, layoutJianpu, measureAtBeat, xAtBeat,
   type JianpuLayout, type Point } from "./jianpu-layout";
@@ -101,6 +102,8 @@ export class JianpuEditor {
       element.setAttribute("aria-pressed", String(selected));
     });
     this.count.textContent = ids.size ? `已选 ${ids.size} 个音符` : "未选中音符";
+    this.svg.querySelectorAll<SVGElement>("[data-tie-note]").forEach((element) =>
+      element.classList.toggle("selected", ids.has(this.ids[Number(element.dataset.tieNote)])));
     const disabled = !this.callbacks.canEdit();
     this.host.querySelectorAll<HTMLButtonElement>("button").forEach((button) => button.disabled = disabled);
     this.svg.setAttribute("aria-disabled", String(disabled));
@@ -129,7 +132,7 @@ export class JianpuEditor {
           ? `data-note="${glyph.index}" data-note-id="${escape(id)}" tabindex="0" role="button" aria-label="音符 ${glyph.index! + 1}，第 ${measure.number} 小节，${label}"`
           : `data-rest-start="${glyph.start}" data-rest-end="${glyph.start + glyph.duration}"`;
         const octave = note?.octave ?? 0;
-        return `<g class="jp-note${note ? "" : " rest"}" ${attributes}><rect class="jp-note-hit" x="${glyph.x}" y="${glyph.y - 5}" width="${glyph.width}" height="${glyph.height + 10}" rx="5"/><text class="jp-digit" x="${cx}" y="${cy}">${label}${"·".repeat(glyph.dots)}</text>${Array.from({ length: Math.abs(octave) }, (_, i) => `<circle class="jp-octave" cx="${cx}" cy="${octave > 0 ? cy - 29 - i * 5 : cy + 12 + glyph.underlines * 4 + i * 5}" r="1.6"/>`).join("")}${Array.from({ length: glyph.underlines }, (_, i) => `<path class="jp-stroke" d="M ${cx - 8} ${cy + 5 + i * 4} h 18"/>`).join("")}${Array.from({ length: glyph.extensions }, (_, i) => `<text class="jp-extension-text" x="${cx + (glyph.width - 12) * (i + 1) / (glyph.extensions + 1)}" y="${cy}">−</text>`).join("")}${note && glyph.continues ? `<path class="jp-tie-path" d="M ${cx + 5} ${cy - 25} q 12 -10 24 0"/>` : ""}</g>`;
+        return `<g class="jp-note${note ? "" : " rest"}" ${attributes}><rect class="jp-note-hit" x="${glyph.x}" y="${glyph.y - 5}" width="${glyph.width}" height="${glyph.height + 10}" rx="5"/><text class="jp-digit" x="${cx}" y="${cy}">${label}${"·".repeat(glyph.dots)}</text>${Array.from({ length: Math.abs(octave) }, (_, i) => `<circle class="jp-octave" cx="${cx}" cy="${octave > 0 ? cy - 29 - i * 5 : cy + 12 + glyph.underlines * 4 + i * 5}" r="1.6"/>`).join("")}${Array.from({ length: glyph.underlines }, (_, i) => `<path class="jp-stroke" d="M ${cx - 8} ${cy + 5 + i * 4} h 18"/>`).join("")}${Array.from({ length: glyph.extensions }, (_, i) => `<text class="jp-extension-text" x="${cx + (glyph.width - 12) * (i + 1) / (glyph.extensions + 1)}" y="${cy}">−</text>`).join("")}</g>`;
       }).join("");
       const grid = Array.from({ length: Math.ceil(measure.duration / measure.beatUnit) }, (_, i) => {
         const x = xAtBeat(measure, measure.start + i * measure.beatUnit);
@@ -139,6 +142,11 @@ export class JianpuEditor {
         `<text class="jp-change-label" data-change-beat="${event.beat}" x="${xAtBeat(measure, event.beat)}" y="${measure.y + 17 + index * 13}">${escape(event.labels.join(" · "))}</text>`).join("");
       return `<g class="${measure.extra ? "jp-drop-measure" : "jp-measure"}" data-measure="${measure.number}" data-start-beat="${measure.start}"><rect class="jp-measure-bg" x="${measure.x}" y="${measure.y}" width="${measure.width}" height="${measure.height}"/><text class="jp-bar-number" x="${measure.x + 8}" y="${measure.y + 17}">${measure.number}</text>${changes}${grid}${glyphs}${measure.extra ? `<text class="jp-drop-label" x="${measure.x + measure.width / 2}" y="${measure.y + 62}">拖至此处延长谱面</text>` : ""}<path class="jp-barline" d="M ${measure.x + measure.width - 1} ${measure.y + 30} v ${measure.height - 55}"/></g>`;
     }).join("");
+    // Draw after every measure background so cross-bar arcs remain continuous.
+    const ties = layoutJianpuTies(this.layout, this.notes, this.structure);
+    this.svg.insertAdjacentHTML("beforeend", `<g class="jp-tie-layer" aria-hidden="true">${ties.map((tie) =>
+      `<path class="jp-tie-path" data-tie-note="${tie.index}" data-tie-from-previous="${tie.fromPreviousLine}" data-tie-to-next="${tie.toNextLine}" d="${tie.path}"/>`,
+    ).join("")}</g>`);
     this.overlay = document.createElementNS("http://www.w3.org/2000/svg", "g");
     this.overlay.classList.add("jp-interaction-layer");
     this.svg.append(this.overlay);
