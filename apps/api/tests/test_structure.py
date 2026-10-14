@@ -102,6 +102,14 @@ def test_structure_edit_preserves_notes_and_requantize_preserves_changes() -> No
     assert result.status_code == 200
     assert result.json()["analysis"]["tempo_map"][1] == {"time_ms": 2000, "bpm": 60}
     assert client.get(url).json()["analysis"]["key_map"] == KEYS
+    # Refinement/restoring raw notes must continue to use the saved tempo map.
+    last = result.json()
+    restored = client.post(url + "/melody", json={
+        "expected_revision": last["revision"], "mode": "raw",
+    })
+    assert restored.status_code == 200
+    assert restored.json()["analysis"] == last["analysis"]
+    assert restored.json()["notes"] == last["notes"]
 
 
 def test_measure_changes_include_partial_bars() -> None:

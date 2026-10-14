@@ -3,6 +3,9 @@ import {
   type BoundarySuggestion,
   type F0Frame,
   type ProjectCatalogSummary,
+  type ScoreStructure,
+  type MeterPoint,
+  type KeyPoint,
   type ScoreProject as ApiScoreProject,
 } from "@vocal-score/contracts";
 import { ApiError, VocalScoreApi } from "@vocal-score/contracts/client";
@@ -18,6 +21,8 @@ import {
 } from "./music";
 import { JianpuEditor } from "./jianpu-editor";
 import { NoteSelection, moveSelection } from "./note-selection";
+import { StructureEditor } from "./structure-editor";
+import { defaultStructure, secondsAtBeat, beatAtSeconds } from "./score-structure";
 import { ScorePlayer } from "./playback";
 import { pianoRollMetrics, renderPianoRoll } from "./piano-roll";
 import { TaskProgressPanel } from "./task-progress";
@@ -69,7 +74,7 @@ document
   );
 document.querySelector(".analysis-panel")!.insertAdjacentHTML(
   "afterend",
-  `<section class="tempo-map-controls" aria-label="变速设置"><div><strong>变速段</strong><small>仅影响谱面量化和导出节拍，不修改演唱版时间。</small></div><div id="tempo-map-list"></div><button id="add-tempo-point" type="button">添加变速点</button><button id="apply-tempo-map" type="button">应用变速</button><output id="tempo-map-result"></output></section>`,
+  `<section class="tempo-map-controls" aria-label="变速设置"><div><strong>变速段</strong><small>BPM 按四分音符计（♩/分钟）。应用后重排谱面拍位，原音和演唱时间不变。</small></div><div id="tempo-map-list"></div><button id="add-tempo-point" type="button">添加变速点</button><button id="apply-tempo-map" type="button">应用变速</button><output id="tempo-map-result"></output></section>`,
 );
 document
   .querySelector(".score-tools")!
@@ -128,7 +133,12 @@ const input = $<HTMLInputElement>("#file"),
   key = $<HTMLSelectElement>("#key"),
   mode = $<HTMLSelectElement>("#mode"),
   play = $<HTMLButtonElement>("#play");
-meter.innerHTML = `<option value="2/4">2 / 4</option><option value="3/4">3 / 4</option><option value="4/4">4 / 4</option><option value="6/8">6 / 8</option>`;
+meter.innerHTML = [2, 4, 8, 16].flatMap((denominator) =>
+  Array.from({ length: 16 }, (_, i) => `<option value="${i + 1}/${denominator}">${i + 1} / ${denominator}</option>`),
+).join("");
+bpm.min = "20";
+bpm.max = "300";
+bpm.step = "0.1";
 meter.value = "4/4";
 transcribe.insertAdjacentHTML(
   "afterend",
@@ -239,6 +249,11 @@ $("#project-list").addEventListener("click", (event) => {
   const select = $<HTMLSelectElement>("#recent-project");
   select.value = button.dataset.scoreId ?? "";
   select.dispatchEvent(new Event("change", { bubbles: true }));
+});
+$(".analysis-panel").insertAdjacentHTML("afterend", '<section id="structure-editor"></section>');
+const structureEditor = new StructureEditor($("#structure-editor"), {
+  selectedBeat: () => selectedNoteIndex === null ? null : scoreHistory?.value[selectedNoteIndex]?.quantized_start ?? null,
+  save: saveStructure,
 });
 let sourceBuffer: AudioBuffer | null = null,
   sourceFile: File | null = null,
@@ -389,6 +404,8 @@ async function load(file: File) {
   activeUploadId = null;
   activeUploadName = null;
   serverProject = null;
+  delete analysis.structure;
+  tempoMap = [{ time_ms: 0, bpm: analysis.bpm }];
   localStorage.removeItem(LAST_PROJECT_KEY);
   syncQuantization(null);
   clearF0Evidence();
@@ -547,10 +564,9 @@ function applyApiProject(project: ApiScoreProject) {
   }));
   analysis = {
     bpm: tempo?.bpm ?? 120,
-    meter: ([2, 3, 4, 6].includes(meterPoint?.numerator ?? 4)
-      ? meterPoint?.numerator
-      : 4) as 2 | 3 | 4 | 6,
-    meterDenominator: meterPoint?.denominator === 8 ? 8 : 4,
+    meter: meterPoint?.numerator ?? 4,
+    meterDenominator: meterPoint?.denominator ?? 4,
+    structure: structuredClone(project.analysis),
     keyPitchClass: keyPoint?.tonic ?? 0,
     mode: keyPoint?.mode ?? "major",
     confidence: {
@@ -561,6 +577,7 @@ function applyApiProject(project: ApiScoreProject) {
   };
   syncQuantization(project);
   renderTempoMap();
+  structureEditor.render(currentStructure().meter_map, currentStructure().key_map);
   $<HTMLInputElement>("#audio-offset").value = String(project.audio_alignment?.offset_ms ?? 0);
   const diagnostic = project.transcription_diagnostics;
   const panel = $("#transcription-diagnostics");
@@ -1014,6 +1031,7 @@ async function deleteProjectGroup(uploadId: string, projectIds: string[]) {
 }
 function clearLoadedProject() {
   stop();
+  delete analysis.structure;
   localStorage.removeItem(LAST_PROJECT_KEY);
   serverProject = null;
   activeUploadId = null;
@@ -1226,6 +1244,9 @@ transcribe.addEventListener("click", async () => {
     setTranscriptionBusy(false);
   }
 });
+function currentStructure(): ScoreStructure {
+  return defaultStructure(analysis);
+}
 function sync() {
   bpm.value = String(analysis.bpm);
   meter.value = `${analysis.meter}/${analysis.meterDenominator}`;
@@ -1236,6 +1257,7 @@ function sync() {
   $("#keyConfidence").textContent = conf(analysis.confidence.key);
   if (!serverProject && tempoMap.length === 1) tempoMap[0].bpm = analysis.bpm;
   renderTempoMap();
+  structureEditor.render(currentStructure().meter_map, currentStructure().key_map);
 }
 function renderTempoMap() {
   $("#tempo-map-list").innerHTML = tempoMap
@@ -1274,8 +1296,6 @@ function applyTempoMapFromControls() {
     return false;
   }
   tempoMap = next;
-  analysis.bpm = tempoMap[0].bpm;
-  bpm.value = String(analysis.bpm);
   return true;
 }
 function syncQuantization(project: ApiScoreProject | null) {
@@ -1316,18 +1336,18 @@ function melodyOptions() {
 function applyLocalRefinement() {
   const options = melodyOptions();
   rawNotes = refineLocalMelody(localOriginalNotes, options);
-  const beat = 60 / analysis.bpm;
+  const toBeat = (seconds: number) => beatAtSeconds(seconds, currentStructure().tempo_map);
   let updated: EditableNote[] = rawNotes.map((n) => ({
     id: crypto.randomUUID(),
     source_start_ms: Math.round(n.startTimeSeconds * 1000),
     source_end_ms: Math.round((n.startTimeSeconds + n.durationSeconds) * 1000),
     pitch_midi: n.pitchMidi,
     confidence: n.amplitude,
-    quantized_start: Math.round((n.startTimeSeconds / beat) * 4) / 4,
+    quantized_start: Math.round(toBeat(n.startTimeSeconds) * 4) / 4,
     quantized_duration: Math.max(
       0.25,
-      Math.round(((n.startTimeSeconds + n.durationSeconds) / beat) * 4) / 4 -
-        Math.round((n.startTimeSeconds / beat) * 4) / 4,
+      Math.round(toBeat(n.startTimeSeconds + n.durationSeconds) * 4) / 4 -
+        Math.round(toBeat(n.startTimeSeconds) * 4) / 4,
     ),
     origin: "model",
   }));
@@ -1398,56 +1418,116 @@ $("#refine-melody").addEventListener("click", async () => {
     $<HTMLButtonElement>("#refine-melody").disabled = false;
   }
 });
-async function update() {
+async function saveStructure(meters: MeterPoint[], keys: KeyPoint[]) {
+  if (editSaving || transcriptionBusy) return;
   stop();
-  if (document.activeElement === bpm)
-    tempoMap[0].bpm = Number(bpm.value);
-  else if (!applyTempoMapFromControls()) return;
-  if (!bpm.checkValidity() || !Number.isFinite(Number(bpm.value))) {
-    bpm.value = String(analysis.bpm);
-    return;
-  }
-  const [numerator, denominator] = meter.value.split("/").map(Number);
-  analysis = {
-    ...analysis,
-    bpm: Number(bpm.value),
-    meter: numerator as 2 | 3 | 4 | 6,
-    meterDenominator: denominator as 4 | 8,
-    keyPitchClass: Number(key.value),
-    mode: mode.value as "major" | "minor",
-  };
-  render();
-  if (serverProject) {
-    try {
-      status("正在保存参数并重新量化…");
-      serverProject = await api.requantizeProject(serverProject.project_id, {
-        expected_revision: serverProject.revision,
-        bpm: analysis.bpm,
-        numerator: analysis.meter,
-        denominator: analysis.meterDenominator,
-        tonic: analysis.keyPitchClass,
-        mode: analysis.mode,
-        enabled: $<HTMLInputElement>("#quantize-enabled").checked,
-        grid: Number($<HTMLSelectElement>("#quantize-grid").value),
-        strength: Number($<HTMLInputElement>("#quantize-strength").value) / 100,
-        offset_ms: Number($<HTMLInputElement>("#quantize-offset").value),
-        tempo_map: tempoMap,
+  const previous = structuredClone(analysis);
+  editSaving = true;
+  refreshSelection();
+  try {
+    if (serverProject) {
+      serverProject = await api.updateStructure(serverProject.project_id, {
+        expected_revision: serverProject.revision, meter_map: meters, key_map: keys,
       });
       applyApiProject(serverProject);
-      render();
-      status(`已保存 · 修订 ${serverProject.revision}`);
-    } catch (error) {
-      status(
-        `保存失败：${error instanceof Error ? error.message : "未知错误"}`,
-      );
+    } else {
+      analysis.structure = { ...currentStructure(), meter_map: meters, key_map: keys };
+      analysis.meter = meters[0].numerator;
+      analysis.meterDenominator = meters[0].denominator;
+      analysis.keyPitchClass = keys[0].tonic;
+      analysis.mode = keys[0].mode;
     }
+    sync();
+    await render();
+    const message = `拍号与调性已${serverProject ? "保存" : "应用"}，音高和时值保持不变`;
+    structureEditor.message(message);
+    status(message);
+  } catch (error) {
+    if (await recoverRevisionConflict(error)) { sync(); return; }
+    analysis = previous;
+    sync();
+    await render();
+    const message = `保存失败，已恢复原设置：${error instanceof Error ? error.message : "未知错误"}`;
+    structureEditor.message(message);
+    status(message);
+  } finally {
+    editSaving = false;
+    refreshSelection();
   }
 }
-[bpm, meter, key, mode].forEach((el) => el.addEventListener("change", update));
+async function update(openingBpm = false) {
+  if (editSaving || transcriptionBusy) return;
+  stop();
+  const previous = structuredClone(analysis);
+  const previousTempo = structuredClone(serverProject?.analysis.tempo_map ?? analysis.structure?.tempo_map ?? tempoMap);
+  const nextTempo = readTempoMap();
+  if (!nextTempo) { $("#tempo-map-result").textContent = "变速点必须按时间递增，BPM 范围为 20–300"; return; }
+  if (openingBpm) {
+    if (!bpm.checkValidity() || !Number.isFinite(Number(bpm.value))) { sync(); return; }
+    nextTempo[0].bpm = Number(bpm.value);
+  }
+  editSaving = true;
+  refreshSelection();
+  try {
+    const structure = { ...currentStructure(), tempo_map: nextTempo };
+    const grid = Number($<HTMLSelectElement>("#quantize-grid").value);
+    const enabled = $<HTMLInputElement>("#quantize-enabled").checked;
+    const strength = Number($<HTMLInputElement>("#quantize-strength").value) / 100;
+    const offset = Number($<HTMLInputElement>("#quantize-offset").value);
+    if (serverProject) {
+      serverProject = await api.requantizeProject(serverProject.project_id, {
+        expected_revision: serverProject.revision,
+        bpm: nextTempo[0].bpm, numerator: analysis.meter, denominator: analysis.meterDenominator,
+        tonic: analysis.keyPitchClass, mode: analysis.mode,
+        enabled, grid, strength, offset_ms: offset, ...structure,
+      });
+      applyApiProject(serverProject);
+    } else {
+      const offsetBeat = beatAtSeconds(Math.max(0, offset) / 1000, nextTempo);
+      const snap = (beat: number) => enabled
+        ? beat + (Math.round((beat - offsetBeat) / grid) * grid + offsetBeat - beat) * strength : beat;
+      const quantized = (scoreHistory?.value ?? []).map((note) => {
+        const start = snap(beatAtSeconds(note.source_start_ms / 1000, nextTempo));
+        const end = snap(beatAtSeconds(note.source_end_ms / 1000, nextTempo));
+        return { ...note, quantized_start: Math.max(0, start),
+          quantized_duration: Math.max(enabled && strength ? grid * strength : 0.01, end - start) };
+      });
+      scoreHistory?.replace(quantized);
+      tempoMap = nextTempo;
+      analysis = { ...analysis, bpm: nextTempo[0].bpm, structure };
+    }
+    sync();
+    await render();
+    $("#tempo-map-result").textContent = "速度与量化已应用；原始音频和演唱时间不变";
+    status(serverProject ? `已保存 · 修订 ${serverProject.revision}` : "速度与量化已应用");
+  } catch (error) {
+    if (await recoverRevisionConflict(error)) { sync(); return; }
+    analysis = previous;
+    tempoMap = previousTempo;
+    sync();
+    await render();
+    status(`保存失败，已恢复原设置：${error instanceof Error ? error.message : "未知错误"}`);
+  } finally { editSaving = false; refreshSelection(); }
+}
+bpm.addEventListener("change", () => void update(true));
+[meter, key, mode].forEach((el) => el.addEventListener("change", () => {
+  const structure = currentStructure();
+  const [numerator, denominator] = meter.value.split("/").map(Number);
+  void saveStructure([{ beat: 0, numerator, denominator: denominator as MeterPoint["denominator"] }, ...structure.meter_map.slice(1)],
+    [{ beat: 0, tonic: Number(key.value), mode: mode.value as KeyPoint["mode"] }, ...structure.key_map.slice(1)]);
+}));
 $("#add-tempo-point").addEventListener("click", () => {
   if (!applyTempoMapFromControls()) return;
   const last = tempoMap.at(-1) ?? { time_ms: 0, bpm: analysis.bpm };
-  tempoMap.push({ time_ms: last.time_ms + 10_000, bpm: last.bpm });
+  const selectedBeat = selectedNoteIndex === null ? null : scoreHistory?.value[selectedNoteIndex]?.quantized_start;
+  const time = selectedBeat == null ? last.time_ms + 10_000
+    : Math.round(secondsAtBeat(selectedBeat, currentStructure().tempo_map) * 1000);
+  if (tempoMap.some((point) => point.time_ms === time)) {
+    $("#tempo-map-result").textContent = "该位置已有变速点，请修改对应行";
+    return;
+  }
+  tempoMap.push({ time_ms: time, bpm: last.bpm });
+  tempoMap.sort((a, b) => a.time_ms - b.time_ms);
   renderTempoMap();
   $("#tempo-map-result").textContent = "已添加变速点，点击应用变速保存";
 });
@@ -1458,15 +1538,13 @@ $("#tempo-map-list").addEventListener("click", (event) => {
   if (!button) return;
   const index = Number(button.dataset.removeTempo);
   if (index > 0) {
+    if (!applyTempoMapFromControls()) return;
     tempoMap.splice(index, 1);
     renderTempoMap();
     $("#tempo-map-result").textContent = "已删除变速点，点击应用变速保存";
   }
 });
-$("#apply-tempo-map").addEventListener("click", () => {
-  if (!applyTempoMapFromControls()) return;
-  void update();
-});
+$("#apply-tempo-map").addEventListener("click", () => void update());
 $<HTMLInputElement>("#quantize-strength").addEventListener("input", () => {
   $("#quantize-strength-value").textContent =
     `${$<HTMLInputElement>("#quantize-strength").value}%`;
@@ -1478,6 +1556,8 @@ $("#example").addEventListener("click", () => {
   selectedNoteIndex = null;
   taskProgress.reset();
   serverProject = null;
+  delete analysis.structure;
+  tempoMap = [{ time_ms: 0, bpm: analysis.bpm }];
   localStorage.removeItem(LAST_PROJECT_KEY);
   syncQuantization(null);
   clearF0Evidence();
@@ -1512,6 +1592,7 @@ async function render() {
         analysis.bpm,
         keyRootMidi(analysis.keyPitchClass),
         analysis.mode,
+        currentStructure(),
       )
     : cleanAndQuantize(
         rawNotes,
@@ -1553,6 +1634,7 @@ async function render() {
     analysis.meter,
     analysis.meterDenominator,
     abcKey,
+    currentStructure(),
   );
   const [tune] = ABCJS.renderAbc("staff", score.abc, {
     responsive: "resize",
@@ -1589,7 +1671,8 @@ async function render() {
   jianpuEditor.render(
     notes, scoreHistory.value.map((note) => note.id),
     (analysis.meter * 4) / analysis.meterDenominator,
-    `1 = ${KEYS[analysis.keyPitchClass]}　${analysis.meter}/${analysis.meterDenominator}　♩ = ${analysis.bpm}`,
+    `1 = ${KEYS[analysis.keyPitchClass]}${analysis.mode === "minor" ? " 小调" : ""}　${analysis.meter}/${analysis.meterDenominator}　♩ = ${analysis.bpm}`,
+    currentStructure(),
   );
   const evidenceProject =
     serverProject?.project_id === f0ProjectId ? serverProject : null;
@@ -1630,15 +1713,14 @@ async function render() {
     selectedNoteIndex,
     900,
     280,
-    serverProject || evidenceProject
-      ? {
+    {
           bpm: analysis.bpm,
+          structure: currentStructure(),
           frames: $<HTMLInputElement>("#show-f0").checked ? f0Frames : [],
           boundaries: boundaryMarkers,
           performanceNotes,
           conflictNoteIndices,
-        }
-      : undefined,
+        },
   );
   applyRollZoom();
   refreshSelection();
@@ -1721,6 +1803,7 @@ function selectNoteId(id: string, toggle = false, range = false) {
   focusSelection(id);
 }
 function refreshSelection() {
+  renderBoundaryReview();
   editableSelectionId =
     selectedNoteIndex === null
       ? undefined
@@ -1730,6 +1813,11 @@ function refreshSelection() {
   if (!editableSelectionId) noteSelection.set([]);
   else if (!noteSelection.ids.has(editableSelectionId)) noteSelection.set([editableSelectionId]);
   jianpuEditor.setSelection(noteSelection.ids);
+  structureEditor.setBusy(editSaving || transcriptionBusy);
+  $("#tempo-map-list").querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button")
+    .forEach((input) => input.disabled = editSaving || transcriptionBusy || input.matches('[data-tempo-time="0"]'));
+  for (const selector of ["#add-tempo-point", "#apply-tempo-map", "#apply-quantization"])
+    $<HTMLButtonElement>(selector).disabled = editSaving || transcriptionBusy;
   document
     .querySelectorAll<HTMLElement | SVGElement>("[data-note]")
     .forEach((el) => {
@@ -1901,6 +1989,16 @@ async function commitEdit(command: ScoreCommand, label: string) {
   const checkpoint = scoreHistory.checkpoint();
   const selection = [...noteSelection.ids];
   const updated = scoreHistory.execute(command);
+  if (!serverProject) {
+    for (const note of updated) {
+      const before = checkpoint.current.find((value) => value.id === note.id);
+      if (before && (before.quantized_start !== note.quantized_start || before.quantized_duration !== note.quantized_duration)) {
+        note.source_start_ms = Math.round(secondsAtBeat(note.quantized_start, currentStructure().tempo_map) * 1000);
+        note.source_end_ms = Math.round(secondsAtBeat(note.quantized_start + note.quantized_duration, currentStructure().tempo_map) * 1000);
+      }
+    }
+    scoreHistory.synchronize(updated);
+  }
   await saveEditedNotes(updated, label, { checkpoint, selection });
 }
 async function transposeSelected(semitones: number) {
@@ -1912,12 +2010,12 @@ async function moveSelected(delta: number) {
   await commitEdit(moveSelection(scoreHistory.value, noteSelection.ids, delta), "移动音符");
 }
 function useEditedNotes(updated: EditableNote[]) {
-  const secondsPerBeat = 60 / analysis.bpm;
   rawNotes = updated.map((note) => ({
     pitchMidi: note.pitch_midi,
     amplitude: note.confidence,
-    startTimeSeconds: note.quantized_start * secondsPerBeat,
-    durationSeconds: note.quantized_duration * secondsPerBeat,
+    startTimeSeconds: secondsAtBeat(note.quantized_start, currentStructure().tempo_map),
+    durationSeconds: secondsAtBeat(note.quantized_start + note.quantized_duration, currentStructure().tempo_map)
+      - secondsAtBeat(note.quantized_start, currentStructure().tempo_map),
   }));
   if (selectedNoteIndex !== null && selectedNoteIndex >= updated.length) {
     selectedNoteIndex = updated.length ? updated.length - 1 : null;
@@ -2146,8 +2244,11 @@ play.addEventListener("click", async () => {
     const startFromSelected =
       $<HTMLSelectElement>("#playback-start").value === "selected" &&
       Boolean(selected);
+    const selectedPerformance = performancePlayback && selectedNoteIndex !== null
+      ? serverProject?.performance_notes?.find((note) => note.id === serverProject?.notes[selectedNoteIndex!]?.id)
+      : null;
     const clipStartSeconds = startFromSelected
-      ? selected!.startBeat * beatMs / 1000
+      ? selectedPerformance ? selectedPerformance.source_start_ms / 1000 : secondsAtBeat(selected!.startBeat, currentStructure().tempo_map)
       : 0;
     const clipEndSeconds = Math.max(
       ...allPlaybackNotes.map(
@@ -2227,9 +2328,7 @@ play.addEventListener("click", async () => {
                 .map((index) => performanceToScore[index] ?? -1)
                 .filter((index) => index >= 0)
             : sourceIndices.filter((index) => index >= 0);
-          const sourceBeat =
-            (clipStartSeconds + elapsedSeconds * playbackRate) *
-            (analysis.bpm / 60);
+          const sourceBeat = beatAtSeconds(clipStartSeconds + elapsedSeconds * playbackRate, currentStructure().tempo_map);
           const activeRestElements = restElements.filter(
             (element) =>
               Number(element.dataset.restStart) <= sourceBeat &&
@@ -2409,13 +2508,13 @@ $("#midi").addEventListener("click", async () => {
   const version = midiVersion();
   if (!(await downloadServerExport("midi", version)))
     void import("./export").then(({ exportMidi }) =>
-      exportMidi(notes, analysis, version),
+      exportMidi(notes, { ...analysis, structure: currentStructure() }, version),
     );
 });
 $("#xml").addEventListener("click", async () => {
   if (!(await downloadServerExport("musicxml")))
     void import("./export").then(({ exportMusicXml }) =>
-      exportMusicXml(notes, analysis),
+      exportMusicXml(notes, { ...analysis, structure: currentStructure() }),
     );
 });
 $("#staff-export").addEventListener("click", async () => {

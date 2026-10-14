@@ -40,7 +40,8 @@ describe("standard exports", () => {
     const xml = buildMusicXml(notes, analysis);
     expect(xml).toContain("<beats>3</beats>");
     expect(xml).toContain("<mode>minor</mode>");
-    expect((xml.match(/<note>/g) || []).length).toBe(notes.length);
+    expect((xml.match(/<pitch>/g) || []).length).toBeGreaterThanOrEqual(notes.length);
+    expect(xml).toContain("<rest/>");
     expect(xml.endsWith("</score-partwise>")).toBe(true);
   });
   it("preserves compound meter denominator", () => {

@@ -1041,3 +1041,17 @@
 .jp-drag-ghost { font: 600 25px serif; fill: #b24c2d; opacity: .65; text-anchor: middle; }
 .jp-selection-box { fill: #16857718; stroke: #168577; stroke-width: 1; stroke-dasharray: 4 3; }
 .jp-editor-canvas[aria-disabled="true"] { cursor: wait; }
+
+#structure-editor { border-bottom: 1px solid #e5ded2; padding: 12px 0 16px; margin-bottom: 14px; }
+#structure-editor summary { cursor: pointer; font-size: 14px; font-weight: 700; }
+.structure-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.structure-columns strong { font-size: 12px; }
+.structure-point { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) 26px; gap: 6px; align-items: end; margin: 8px 0; }
+.structure-point label { display: grid; gap: 4px; font-size: 11px; color: #71695e; }
+.structure-point input, .structure-point select { width: 100%; min-width: 0; padding: 6px 3px; }
+.structure-point span { font-size: 10px; color: #8a8174; align-self: center; }
+#structure-editor button { padding: 6px 9px; border: 1px solid #d7cfc0; background: #fffdf8; cursor: pointer; font-size: 12px; }
+#structure-editor #apply-structure { margin-top: 12px; color: #942f13; border-color: #c7a28b; }
+#structure-result { display: block; padding-top: 8px; font-size: 12px; color: #71695e; }
+.jp-change-label { font: 10px system-ui, sans-serif; fill: #942f13; pointer-events: none; }
+@media (max-width: 1100px) { .structure-columns { grid-template-columns: 1fr; } }

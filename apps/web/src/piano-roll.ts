@@ -1,4 +1,5 @@
-import type { F0Frame } from "@vocal-score/contracts";
+import { beatAtSeconds, secondsAtBeat, measureGrid } from "./score-structure";
+import type { F0Frame, ScoreStructure } from "@vocal-score/contracts";
 import type { ScoreNote } from "./types";
 import { scoreRests } from "./notation";
 
@@ -26,6 +27,7 @@ export interface PianoRollBoundaryMarker {
 
 export interface PianoRollEvidence {
   bpm: number;
+  structure?: ScoreStructure;
   frames: F0Frame[];
   boundaries: PianoRollBoundaryMarker[];
   performanceNotes?: Array<{
@@ -73,9 +75,8 @@ export function renderPianoRoll(
   const baseMetrics = pianoRollMetrics(notes);
   const performanceNotes = evidence?.performanceNotes ?? [];
   const bpm = evidence?.bpm || 120;
-  const performanceEndBeat =
-    Math.max(...performanceNotes.map((note) => note.endSeconds), 0) *
-    (bpm / 60);
+  const tempo = evidence?.structure?.tempo_map ?? [{ time_ms: 0, bpm }];
+  const performanceEndBeat = beatAtSeconds(Math.max(...performanceNotes.map((note) => note.endSeconds), 0), tempo);
   const endBeat = Math.max(baseMetrics.endBeat, performanceEndBeat, 4);
   const lowPitch =
     Math.min(
@@ -98,9 +99,14 @@ export function renderPianoRoll(
     height: Math.max(3, rowHeight - 1),
     pitch: note.pitchMidi,
   }));
-  const beatLines = Array.from({ length: Math.ceil(endBeat) + 1 }, (_, beat) => {
+  const meters = evidence?.structure?.meter_map ?? [{ beat: 0, numerator: 4, denominator: 4 }];
+  const bars = measureGrid(endBeat, meters);
+  const beatPositions = [...new Set(bars.flatMap((bar) =>
+    Array.from({ length: Math.ceil(bar.duration / (4 / bar.meter.denominator)) }, (_, i) => bar.start + i * 4 / bar.meter.denominator)))];
+  beatPositions.push(endBeat);
+  const beatLines = beatPositions.map((beat) => {
     const x = (beat / endBeat) * width;
-    return `<line x1="${x}" y1="0" x2="${x}" y2="${height}" class="${beat % 4 === 0 ? "bar" : "beat"}" />`;
+    return `<line x1="${x}" y1="0" x2="${x}" y2="${height}" class="${bars.some((bar) => Math.abs(bar.start - beat) < 1e-8) ? "bar" : "beat"}" />`;
   }).join("");
   const restRects = scoreRests(notes)
     .map((rest) => {
@@ -115,11 +121,11 @@ export function renderPianoRoll(
       return `<rect data-note="${rect.index}" x="${rect.x.toFixed(2)}" y="${rect.y.toFixed(2)}" width="${rect.width.toFixed(2)}" height="${rect.height.toFixed(2)}" class="roll-note${selectedIndex === rect.index ? " selected" : ""}${conflict ? " conflict" : ""}"><title>MIDI ${rect.pitch}${conflict ? " · 同起点冲突" : ""}</title></rect>`;
     })
     .join("");
-  const durationSeconds = (endBeat * 60) / bpm;
+  const durationSeconds = secondsAtBeat(endBeat, tempo);
   const pitchY = (pitch: number) =>
     ((highPitch - pitch + 0.5) / (highPitch - lowPitch + 1)) * height;
   const timeX = (seconds: number) =>
-    Math.max(0, Math.min(width, (seconds / durationSeconds) * width));
+    Math.max(0, Math.min(width, (beatAtSeconds(seconds, tempo) / endBeat) * width));
   const threshold = evidence?.periodicityThreshold ?? 0.4;
   const performanceRects = performanceNotes
     .map((note) => {

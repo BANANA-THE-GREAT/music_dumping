@@ -1,5 +1,7 @@
+import type { ScoreStructure } from "@vocal-score/contracts";
+import { atBeat, secondsAtBeat, abcKey } from "./score-structure";
 import type { RawNote, ScoreNote } from "./types";
-import { scoreMeasures } from "./notation";
+import { scoreMeasures, structuredMeasures } from "./notation";
 
 const MAJOR_SCALE = [0, 2, 4, 5, 7, 9, 11];
 const MINOR_SCALE = [0, 2, 3, 5, 7, 8, 10];
@@ -18,7 +20,7 @@ const PITCH_NAMES = [
   "B",
 ];
 
-function decorateNote(
+export function decorateNote(
   note: RawNote,
   id: number,
   startBeat: number,
@@ -60,21 +62,23 @@ export function displayQuantizedNotes(
   bpm: number,
   keyMidi = 60,
   mode: "major" | "minor" = "major",
+  structure?: ScoreStructure,
 ): ScoreNote[] {
-  const secondsPerBeat = 60 / bpm;
+  const tempo = structure?.tempo_map ?? [{ time_ms: 0, bpm }];
   return notes.map((note, id) =>
     decorateNote(
       {
         pitchMidi: note.pitch_midi,
         amplitude: note.confidence,
-        startTimeSeconds: note.quantized_start * secondsPerBeat,
-        durationSeconds: note.quantized_duration * secondsPerBeat,
+        startTimeSeconds: secondsAtBeat(note.quantized_start, tempo),
+        durationSeconds: secondsAtBeat(note.quantized_start + note.quantized_duration, tempo)
+          - secondsAtBeat(note.quantized_start, tempo),
       },
       id,
       note.quantized_start,
       note.quantized_duration,
-      keyMidi,
-      mode,
+      structure ? 60 + atBeat(structure.key_map, note.quantized_start).tonic : keyMidi,
+      structure ? atBeat(structure.key_map, note.quantized_start).mode : mode,
     ),
   );
 }
@@ -140,6 +144,12 @@ function abcPitch(midi: number): string {
 }
 
 function abcLength(beats: number): string {
+  if (Math.abs(beats * 8 - Math.round(beats * 8)) > 1e-6) {
+    const numerator = Math.max(1, Math.round(beats * 2 * 96));
+    const gcd = (a: number, b: number): number => b ? gcd(b, a % b) : a;
+    const divisor = gcd(numerator, 96);
+    return `${numerator / divisor}/${96 / divisor}`;
+  }
   const units = Math.max(1, Math.round(beats * 8));
   return units === 4 ? "" : `${units}/4`;
 }
@@ -147,8 +157,8 @@ function abcLength(beats: number): string {
 export function toAbc(
   notes: ScoreNote[],
   bpm: number,
-  meter: 2 | 3 | 4 | 6 = 4,
-  denominator: 4 | 8 = 4,
+  meter: number = 4,
+  denominator: 2 | 4 | 8 | 16 = 4,
   key = "C",
 ): string {
   return mappedAbc(notes, bpm, meter, denominator, key).abc;
@@ -157,15 +167,28 @@ export function toAbc(
 export function mappedAbc(
   notes: ScoreNote[],
   bpm: number,
-  meter: 2 | 3 | 4 | 6 = 4,
-  denominator: 4 | 8 = 4,
+  meter: number = 4,
+  denominator: 2 | 4 | 8 | 16 = 4,
   key = "C",
+  structure?: ScoreStructure,
 ) {
   let abc = `X:1\nT:人声转录结果\nM:${meter}/${denominator}\nL:1/8\nQ:1/4=${bpm}\nK:${key}\n`;
   const mapping: Array<{ offset: number; index: number }> = [];
   const restMapping: Array<{ offset: number; start: number; end: number }> = [];
-  for (const measure of scoreMeasures(notes, (meter * 4) / denominator)) {
-    for (const segment of measure) {
+  const bars = structure ? structuredMeasures(notes, structure)
+    : scoreMeasures(notes, (meter * 4) / denominator).map((segments) => ({ segments, changes: [] }));
+  for (const bar of bars) {
+    const changes = [...bar.changes].filter((event) => event.beat > 0);
+    const emit = (beat: number) => {
+      while (changes.length && changes[0].beat <= beat + 1e-8) {
+        const event = changes.shift()!;
+        if (event.meter) abc += `[M:${event.meter.numerator}/${event.meter.denominator}] `;
+        if (event.key) abc += `[K:${abcKey(event.key)}] `;
+        if (event.bpm) abc += `[Q:1/4=${event.bpm}] `;
+      }
+    };
+    for (const segment of bar.segments) {
+      emit(segment.start);
       if (segment.index !== null)
         mapping.push({ offset: abc.length, index: segment.index });
       else
@@ -176,10 +199,11 @@ export function mappedAbc(
         });
       abc += `${segment.index === null ? "z" : abcPitch(notes[segment.index].pitchMidi)}${abcLength(segment.duration)}${segment.index !== null && segment.continues ? "-" : ""} `;
     }
+    emit(Infinity);
     abc += "| ";
   }
   return {
-    abc: notes.length ? abc.trimEnd() + "]" : abc + "z8 |]",
+    abc: (structure || notes.length) ? abc.trimEnd() + "]" : abc + "z8 |]",
     mapping,
     restMapping,
   };

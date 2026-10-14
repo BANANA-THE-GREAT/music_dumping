@@ -1,4 +1,6 @@
-import { rhythmParts, scoreMeasures } from "./notation";
+import type { ScoreStructure } from "@vocal-score/contracts";
+import { atBeat } from "./score-structure";
+import { rhythmParts, scoreMeasures, structuredMeasures } from "./notation";
 import type { ScoreNote } from "./types";
 
 export interface Point { x: number; y: number }
@@ -19,6 +21,8 @@ export interface JianpuMeasure extends Bounds {
   extra: boolean;
   anchors: Array<{ beat: number; x: number }>;
   glyphs: JianpuGlyph[];
+  changes: Array<{ beat: number; labels: string[] }>;
+  beatUnit: number;
 }
 export interface JianpuLayout { width: number; height: number; measures: JianpuMeasure[] }
 const PADDING = 24;
@@ -57,11 +61,16 @@ export function intersectingNotes(layout: JianpuLayout, area: Bounds) {
 }
 
 /** Geometry is independent of SVG and input events; beat coordinates remain authoritative. */
-export function layoutJianpu(notes: ScoreNote[], availableWidth: number, beats: number): JianpuLayout {
-  const segments = scoreMeasures(notes, beats);
-  // The final empty measure is a drop target for extending a score.
-  const all = [...segments, []];
-  const prepared = all.map((items, number) => {
+export function layoutJianpu(notes: ScoreNote[], availableWidth: number, beats: number, structure?: ScoreStructure): JianpuLayout {
+  const bars = structure ? structuredMeasures(notes, structure) : scoreMeasures(notes, beats).map((segments, i) => ({
+    start: i * beats, duration: beats, meter: { denominator: 4 }, segments, changes: [] as Array<{ beat: number; labels: string[] }>,
+  }));
+  const end = bars.length ? bars.at(-1)!.start + bars.at(-1)!.duration : 0;
+  const meter = structure ? atBeat(structure.meter_map, end) : { numerator: beats, denominator: 4 };
+  const all = [...bars, { start: end, duration: meter.numerator * 4 / meter.denominator,
+    meter, segments: [], changes: [] }];
+  const prepared = all.map((bar) => {
+    const items = bar.segments;
     const parts = items.flatMap((segment) => {
       let start = segment.start;
       return rhythmParts(segment.duration).map((part, i, sequence) => {
@@ -71,11 +80,12 @@ export function layoutJianpu(notes: ScoreNote[], availableWidth: number, beats: 
         return result;
       });
     });
-    const start = number * beats;
-    const positions = [...new Set([start, start + beats, ...parts.map((part) => part.start)])].sort((a, b) => a - b);
+    const { start, duration } = bar;
+    const positions = [...new Set([start, start + duration, ...parts.map((part) => part.start), ...bar.changes.map((event) => event.beat)])].sort((a, b) => a - b);
     const voices = new Map<number, number>();
     for (const part of parts) voices.set(part.start, (voices.get(part.start) ?? 0) + 1);
-    return { parts, positions, start, width: Math.max(210, positions.length * 34 + PADDING * 2),
+    return { parts, positions, start, duration, changes: bar.changes,
+      beatUnit: 4 / bar.meter.denominator, width: Math.max(210, positions.length * 34 + PADDING * 2),
       height: Math.max(124, 88 + Math.max(1, ...voices.values()) * 44) };
   });
   const width = Math.max(300, availableWidth, ...prepared.map((measure) => measure.width));
@@ -97,9 +107,10 @@ export function layoutJianpu(notes: ScoreNote[], availableWidth: number, beats: 
       const room = measureWidth - 2 * PADDING - (item.positions.length - 1) * 26;
       const measure: JianpuMeasure = {
         x, y: rowY, width: measureWidth, height, number: measures.length + 1,
-        start: item.start, duration: beats, extra: measures.length === segments.length,
+        start: item.start, duration: item.duration, extra: measures.length === bars.length,
+        changes: item.changes, beatUnit: item.beatUnit,
         anchors: item.positions.map((beat, index) => ({
-          beat, x: x + PADDING + index * 26 + room * (beat - item.start) / beats,
+          beat, x: x + PADDING + index * 26 + room * (beat - item.start) / item.duration,
         })), glyphs: [],
       };
       const lanes = new Map<number, number>();

@@ -154,6 +154,10 @@ export class ScoreHistory {
     return this.value;
   }
 
+  synchronize(notes: EditableNote[]): void {
+    this.current = clone(notes);
+  }
+
   replace(notes: EditableNote[]): EditableNote[] {
     this.current = clone(notes);
     this.past = [];

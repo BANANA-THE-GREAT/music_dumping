@@ -1,3 +1,5 @@
+import type { ScoreStructure } from "@vocal-score/contracts";
+import { measureGrid, structureChanges, type ScoreMeasure } from "./score-structure";
 import type { ScoreNote } from "./types";
 
 export interface ScoreSegment {
@@ -23,39 +25,42 @@ export function scoreRests(notes: ScoreNote[]): RestSegment[] {
   return rests;
 }
 
-export function scoreMeasures(
-  notes: ScoreNote[],
-  beats: number,
-): ScoreSegment[][] {
-  if (!notes.length) return [];
-  const end = Math.max(...notes.map((n) => n.startBeat + n.durationBeats));
-  const measures: ScoreSegment[][] = Array.from(
-    { length: Math.ceil(end / beats) },
-    () => [],
-  );
+function partitionNotes(notes: ScoreNote[], bars: ScoreMeasure[], cuts: number[] = [], fillEnd = false) {
+  const measures: ScoreSegment[][] = bars.map(() => []);
   const append = (index: number | null, start: number, finish: number) => {
-    while (start < finish - 1e-8) {
-      const bar = Math.floor((start + 1e-8) / beats);
-      const next = Math.min(finish, (bar + 1) * beats);
-      measures[bar].push({
-        index,
-        start,
-        duration: next - start,
-        continues: next < finish - 1e-8,
+    for (const [barIndex, bar] of bars.entries()) {
+      const left = Math.max(start, bar.start), right = Math.min(finish, bar.start + bar.duration);
+      if (right <= left + 1e-8) continue;
+      const points = [left, ...cuts.filter((beat) => beat > left + 1e-8 && beat < right - 1e-8), right];
+      for (let i = 0; i < points.length - 1; i++) measures[barIndex].push({
+        index, start: points[i], duration: points[i + 1] - points[i], continues: points[i + 1] < finish - 1e-8,
       });
-      start = next;
     }
   };
   let cursor = 0;
-  notes
-    .map((note, index) => ({ note, index }))
-    .sort((a, b) => a.note.startBeat - b.note.startBeat)
+  notes.map((note, index) => ({ note, index })).sort((a, b) => a.note.startBeat - b.note.startBeat)
     .forEach(({ note, index }) => {
       if (note.startBeat > cursor) append(null, cursor, note.startBeat);
       append(index, note.startBeat, note.startBeat + note.durationBeats);
       cursor = Math.max(cursor, note.startBeat + note.durationBeats);
     });
-  return measures;
+  if (fillEnd && bars.length) append(null, cursor, bars.at(-1)!.start + bars.at(-1)!.duration);
+  return measures.map((segments) => segments.sort((a, b) => a.start - b.start));
+}
+export function scoreMeasures(notes: ScoreNote[], beats: number): ScoreSegment[][] {
+  if (!notes.length) return [];
+  const end = Math.max(...notes.map((note) => note.startBeat + note.durationBeats));
+  return partitionNotes(notes, measureGrid(end, [{ beat: 0, numerator: beats, denominator: 4 }]));
+}
+export function structuredMeasures(notes: ScoreNote[], structure: ScoreStructure) {
+  const changes = structureChanges(structure);
+  const end = Math.max(0, ...notes.map((note) => note.startBeat + note.durationBeats),
+    ...changes.map((point) => point.beat + 1e-6));
+  const bars = measureGrid(end, structure.meter_map);
+  const segments = partitionNotes(notes, bars, changes.map((point) => point.beat), true);
+  return bars.map((bar, index) => ({ ...bar, segments: segments[index],
+    changes: changes.filter((event) => event.beat >= bar.start - 1e-8 && event.beat < bar.start + bar.duration - 1e-8),
+  }));
 }
 
 export function renderJianpu(notes: ScoreNote[], beats: number): string {

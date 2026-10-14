@@ -1030,6 +1030,19 @@ def refine_project_melody(
         )
         for note in performance_source
     ]
+    if len(project.analysis.tempo_map) > 1:
+        meter = project.analysis.meter_map[0]
+        key = project.analysis.key_map[0]
+        requantize(project, RequantizeRequest(
+            expected_revision=project.revision,
+            bpm=project.analysis.tempo_map[0].bpm,
+            numerator=meter.numerator, denominator=meter.denominator,
+            tonic=key.tonic, mode=key.mode,
+            tempo_map=project.analysis.tempo_map,
+            meter_map=project.analysis.meter_map, key_map=project.analysis.key_map,
+            enabled=project.quantization.enabled, grid=project.quantization.grid,
+            strength=project.quantization.strength, offset_ms=project.quantization.offset_ms,
+        ))
     project.pipeline.append(
         PipelineStep(
             stage="melody_refinement",
