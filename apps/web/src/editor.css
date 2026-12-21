@@ -45,7 +45,7 @@
 
 .score-tools {
   position: sticky;
-  top: 12px;
+  top: 64px;
   z-index: 6;
   grid-area: tools;
   display: grid;
@@ -57,11 +57,18 @@
 }
 
 .score-view-header {
+  position: sticky;
+  top: 0;
+  z-index: 9;
   display: flex;
   align-items: center;
   gap: 16px;
-  padding: 12px 0;
+  min-height: 52px;
+  margin: 0 -4px;
+  padding: 10px 4px;
+  background: #fffdf8;
   border-bottom: 1px solid #ded6ca;
+  box-shadow: 0 2px 8px rgba(89, 75, 51, 0.06);
   overflow-x: auto;
 }
 
@@ -999,11 +1006,14 @@
     gap: 8px;
   }
   .score-tools {
-    top: 0;
+    top: 53px;
     display: flex;
     align-items: center;
     overflow-x: auto;
     padding: 8px;
+  }
+  .jp-editor-sticky {
+    position: static;
   }
   .playback-tools {
     display: flex;
@@ -1033,13 +1043,15 @@
 }
 
 /* The interactive numbered score owns its SVG geometry; legacy HTML styles stay scoped out. */
-#jianpu:has(.jp-editor-canvas) { display: block; padding: 16px 0; }
+#jianpu:has(.jp-editor-canvas) { display: block; padding: 0 0 16px; overflow: visible; }
 #jianpu.hidden { display: none; }
-.jp-editor-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.jp-editor-sticky { position: sticky; top: 51px; z-index: 7; background: #fffdf8; padding: 10px 0 4px; border-bottom: 1px solid #ede6da; margin-bottom: 6px; }
+.jp-editor-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .jp-editor-toolbar button { padding: 5px 10px; border: 1px solid #d7cfc0; background: #fffdf8; cursor: pointer; font-size: 12px; }
 .jp-editor-toolbar output { margin-left: auto; font-size: 12px; color: #71695e; }
-.jp-editor-help, .jp-editor-hint { font: 11px/1.7 system-ui, sans-serif; color: #71695e; }
-.jp-editor-hint { display: block; min-height: 22px; color: #942f13; }
+.jp-editor-help, .jp-editor-hint { font: 11px/1.6 system-ui, sans-serif; color: #71695e; margin: 4px 0 0; }
+.jp-editor-hint { display: block; min-height: 18px; color: #942f13; }
+.jp-editor-hint:empty { display: none; }
 .jp-editor-viewport { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
 .jp-editor-canvas { display: block; max-width: none !important; user-select: none; touch-action: none; }
 .jp-editor-canvas .jp-measure { display: inline; border: 0; padding: 0; }
@@ -1072,7 +1084,10 @@
 .collapsible-panel { border-bottom: 1px solid #ded6ca; padding: 10px 0; }
 .collapsible-panel > summary { cursor: pointer; font-size: 13px; font-weight: 700; color: #5f584e; }
 .collapsible-panel > .tempo-map-controls,
-.collapsible-panel > .quantization-controls { border-bottom: none; padding-bottom: 4px; }
+.collapsible-panel > .quantization-controls,
+.collapsible-panel > .playback-controls,
+.collapsible-panel > .melody-controls,
+.collapsible-panel > .waveform-panel:last-of-type { border-bottom: none; padding-bottom: 4px; }
 .boundary-details > summary { display: flex; align-items: center; justify-content: space-between; cursor: pointer; font-size: 13px; color: #5f584e; list-style: none; }
 .boundary-details > summary::before { content: "▸ "; font-size: 11px; margin-right: 4px; }
 .boundary-details[open] > summary::before { content: "▾ "; }

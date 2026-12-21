@@ -102,7 +102,7 @@ document
   .querySelector(".toolbar")!
   .insertAdjacentHTML(
     "afterend",
-    `<section class="playback-controls"><p class="context-help"><strong>演唱版</strong>保留真实演唱时间；<strong>谱面版</strong>对齐节拍网格，适合阅读和演奏。</p><label>谱面音量 <output id="score-volume-value">80%</output><input id="score-volume" type="range" min="0" max="100" value="80"></label><label>原曲音量 <output id="source-volume-value">35%</output><input id="source-volume" type="range" min="0" max="100" value="35"></label><label>人声音量 <output id="vocal-volume-value">55%</output><input id="vocal-volume" type="range" min="0" max="100" value="55"></label><label>音频偏移 ms <input id="audio-offset" type="number" min="-2000" max="2000" step="10" value="0"></label><button id="auto-align" type="button">估算并应用对齐</button><small>只做统一平移，不改变 tempo 或音符时值</small><output id="alignment-result"></output></section><section class="waveform-panel"><span>源音频波形</span><canvas id="waveform" width="900" height="100"></canvas></section>`,
+    `<details id="playback-mix-panel" class="collapsible-panel"><summary>混音音量与音频对齐</summary><section class="playback-controls"><p class="context-help"><strong>演唱版</strong>保留真实演唱时间；<strong>谱面版</strong>对齐节拍网格，适合阅读和演奏。</p><label>谱面音量 <output id="score-volume-value">80%</output><input id="score-volume" type="range" min="0" max="100" value="80"></label><label>原曲音量 <output id="source-volume-value">35%</output><input id="source-volume" type="range" min="0" max="100" value="35"></label><label>人声音量 <output id="vocal-volume-value">55%</output><input id="vocal-volume" type="range" min="0" max="100" value="55"></label><label>音频偏移 ms <input id="audio-offset" type="number" min="-2000" max="2000" step="10" value="0"></label><button id="auto-align" type="button">估算并应用对齐</button><small>只做统一平移，不改变 tempo 或音符时值</small><output id="alignment-result"></output></section></details><details id="waveform-panel" class="collapsible-panel"><summary>音频波形与人声诊断</summary><section class="waveform-panel"><span>源音频波形</span><canvas id="waveform" width="900" height="100"></canvas></section><section id="vocal-preview" class="waveform-panel"></section><section id="transcription-diagnostics" class="diagnostics hidden" aria-label="转谱输入诊断"></section></details>`,
   );
 document
   .querySelector(".tabs")!
@@ -148,11 +148,11 @@ transcribe.insertAdjacentHTML(
   "afterend",
   `<button class="ghost hidden" id="cancel-job">取消任务</button>`,
 );
-$(".waveform-panel").insertAdjacentHTML(
+$("#waveform-panel").insertAdjacentHTML(
   "afterend",
-  `<section id="vocal-preview" class="waveform-panel"></section><section class="melody-controls"><label>旋律整理<select id="melody-mode"><option value="balanced">主旋律 · 均衡</option><option value="conservative">主旋律 · 保守</option><option value="raw">原始识别</option></select></label><label>最低音 MIDI<input id="melody-low" type="number" min="0" max="127" value="48"></label><label>最高音 MIDI<input id="melody-high" type="number" min="0" max="127" value="84"></label><button id="refine-melody" disabled>应用整理</button><output id="melody-result"></output></section>`,
+  `<details id="melody-panel" class="collapsible-panel"><summary>旋律整理</summary><section class="melody-controls"><label>旋律整理<select id="melody-mode"><option value="balanced">主旋律 · 均衡</option><option value="conservative">主旋律 · 保守</option><option value="raw">原始识别</option></select></label><label>最低音 MIDI<input id="melody-low" type="number" min="0" max="127" value="48"></label><label>最高音 MIDI<input id="melody-high" type="number" min="0" max="127" value="84"></label><button id="refine-melody" disabled>应用整理</button><output id="melody-result"></output></section></details>`,
 );
-$(".melody-controls").insertAdjacentHTML(
+$("#melody-panel").insertAdjacentHTML(
   "afterend",
   `<details id="quantization-panel" class="collapsible-panel"><summary>量化设置</summary><section class="quantization-controls"><p class="context-help"><strong>量化</strong>只修改谱面版，把音符吸附到节拍网格；演唱版的真实时间不会改变。</p><label class="toggle"><input id="quantize-enabled" type="checkbox" checked> 量化</label><label>网格<select id="quantize-grid"><option value="0.125">1/8 拍</option><option value="0.16666666666666666">六连音</option><option value="0.25" selected>1/4 拍</option><option value="0.3333333333333333">三连音</option><option value="0.5">1/2 拍</option><option value="1">1 拍</option></select></label><label>强度 <output id="quantize-strength-value">100%</output><input id="quantize-strength" type="range" min="0" max="100" value="100"></label><label>节拍偏移 ms<input id="quantize-offset" type="number" min="-10000" max="10000" value="0"></label><button id="apply-quantization" disabled>应用量化</button><output id="quantization-result"></output></section></details>`,
 );
@@ -161,10 +161,11 @@ $("#quantization-panel").insertAdjacentHTML(
   `<section id="boundary-review" class="boundary-review hidden" aria-label="F0 止音建议"><details class="boundary-details"><summary><strong>止音建议</strong><output id="boundary-summary"></output></summary><p class="context-help">根据 F0 发声证据提示音符可能应提前或延后结束，只在接受后修改音符。</p><div class="boundary-batch"><label>自动接受阈值 <output id="boundary-threshold-value">85%</output><input id="boundary-threshold" type="range" min="0" max="100" value="85"></label><button id="preview-boundaries" type="button">预览高置信建议</button><button id="accept-boundaries" type="button">批量接受</button><button id="reset-boundaries" type="button">撤销最近批次</button><output id="boundary-batch-result"></output></div><div id="boundary-list"></div></details></section>`,
 );
 const vocalPreview = new VocalPreview(audio, $("#vocal-preview"));
-$("#vocal-preview").insertAdjacentHTML(
-  "afterend",
-  `<section id="transcription-diagnostics" class="diagnostics hidden" aria-label="转谱输入诊断"></section>`,
-);
+$("#waveform-panel").addEventListener("toggle", (event) => {
+  if ((event.currentTarget as HTMLDetailsElement).open && sourceBuffer) {
+    drawWaveform($<HTMLCanvasElement>("#waveform"), sourceBuffer);
+  }
+});
 audio.insertAdjacentHTML(
   "afterend",
   `<div class="field hidden" id="engine-field"><label>处理引擎</label><select id="engine"><option value="server-experimental" selected>GAME + F0 · Demucs</option><option value="server-high">Basic Pitch · Demucs</option><option value="server-demo">后端演示 · 快速</option><option value="local">浏览器本地模式</option></select></div>`,

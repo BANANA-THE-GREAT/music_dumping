@@ -51,7 +51,7 @@ export class JianpuEditor {
   private width = 0;
 
   constructor(private host: HTMLElement, private callbacks: EditorCallbacks) {
-    host.innerHTML = `<div class="jianpu-meta"></div><div class="jp-editor-toolbar"><button type="button" data-jp-all>全选</button><button type="button" data-jp-clear>取消选择</button><button type="button" data-jp-grace title="在正式音符和前倚音之间切换（快捷键 G）">切换倚音 (G)</button><output data-jp-count>未选中音符</output></div><p class="jp-editor-help">拖动音符改拍位 · 拖动歌词移至其他音符下方 · 框选/多选 · ↑↓ 改音高 · G 切换倚音 · Delete 删除</p><div class="jp-editor-viewport"><svg class="jp-editor-canvas" tabindex="0" role="group" aria-label="简谱编辑区"></svg></div><output class="jp-editor-hint" aria-live="polite"></output>`;
+    host.innerHTML = `<div class="jianpu-meta"></div><div class="jp-editor-sticky"><div class="jp-editor-toolbar"><button type="button" data-jp-all>全选</button><button type="button" data-jp-clear>取消选择</button><button type="button" data-jp-grace title="在正式音符和前倚音之间切换（快捷键 G）">切换倚音 (G)</button><output data-jp-count>未选中音符</output></div><p class="jp-editor-help">拖动音符改拍位 · 拖动歌词移至其他音符下方 · 框选/多选 · ↑↓ 改音高 · G 切换倚音 · Delete 删除</p><output class="jp-editor-hint" aria-live="polite"></output></div><div class="jp-editor-viewport"><svg class="jp-editor-canvas" tabindex="0" role="group" aria-label="简谱编辑区"></svg></div>`;
     this.svg = host.querySelector("svg")!;
     this.caption = host.querySelector(".jianpu-meta")!;
     this.count = host.querySelector("[data-jp-count]")!;
