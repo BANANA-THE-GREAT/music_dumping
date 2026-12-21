@@ -239,6 +239,9 @@ def _compile_native_exe(repo_root: Path, bundle_dir: Path) -> bool:
     if csc is None:
         print("[warn] csc.exe not found; skipping native 拾音.exe compilation", flush=True)
         return False
+    # Compile to an ASCII temp filename first so csc.exe works under any Windows locale,
+    # then rename via Unicode Win32 API to 拾音.exe.
+    ascii_exe = bundle_dir / "vss-launcher.exe"
     out_exe = bundle_dir / "拾音.exe"
     _run(
         [
@@ -246,11 +249,14 @@ def _compile_native_exe(repo_root: Path, bundle_dir: Path) -> bool:
             "/nologo",
             "/optimize+",
             "/target:exe",
+            "/codepage:65001",
             "/utf8output",
-            f"/out:{out_exe}",
+            f"/out:{ascii_exe}",
             str(cs_source),
         ]
     )
+    if ascii_exe.is_file():
+        ascii_exe.replace(out_exe)
     return out_exe.is_file()
 
 
@@ -337,6 +343,9 @@ def _copy_app_and_web(repo_root: Path, bundle_dir: Path, web_dist: Path) -> None
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(
         description="Build Windows portable bundle for Vocal Score Studio"
     )

@@ -155,6 +155,9 @@ def _open_browser_when_ready(url: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="启动拾音便携本地版")
     parser.add_argument("--root", help="便携包根目录（默认自动检测）")
     parser.add_argument("--host", default="127.0.0.1", help="监听地址，默认 127.0.0.1")

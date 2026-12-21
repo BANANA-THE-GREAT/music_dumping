@@ -55,6 +55,9 @@ jobs:
           npm run build
 
       - name: Build Windows portable bundle (${{ matrix.variant }})
+        env:
+          PYTHONUTF8: "1"
+          PYTHONIOENCODING: "utf-8"
         run: |
           python scripts/build-windows-portable.py --variant ${{ matrix.variant }} --zip
 

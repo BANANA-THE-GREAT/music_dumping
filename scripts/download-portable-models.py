@@ -112,6 +112,9 @@ def ensure_whisper_small(models_dir: Path) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="下载并校验拾音便携版所需模型权重")
     parser.add_argument(
         "--models-dir",
