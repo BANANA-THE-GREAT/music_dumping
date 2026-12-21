@@ -26,10 +26,29 @@ class Settings(BaseSettings):
         "audio/mp3",
         "audio/wav",
         "audio/x-wav",
+        "audio/wave",
+        "audio/vnd.wave",
         "audio/ogg",
+        "audio/opus",
         "audio/flac",
         "audio/x-flac",
         "audio/mp4",
+        "audio/x-m4a",
+        "audio/m4a",
+        "audio/aac",
+        "audio/x-aac",
+        "audio/webm",
+    }
+    allowed_audio_extensions: dict[str, str] = {
+        ".mp3": "audio/mpeg",
+        ".wav": "audio/wav",
+        ".ogg": "audio/ogg",
+        ".opus": "audio/opus",
+        ".flac": "audio/flac",
+        ".m4a": "audio/mp4",
+        ".mp4": "audio/mp4",
+        ".aac": "audio/aac",
+        ".webm": "audio/webm",
     }
     worker_backend: str = "thread"
     broker_url: str = "redis://localhost:6379/0"

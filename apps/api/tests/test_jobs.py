@@ -127,6 +127,27 @@ def test_rejects_unsupported_upload() -> None:
     assert response.status_code == 415
 
 
+def test_accepts_m4a_mime_variant_and_extension_fallback() -> None:
+    m4a_resp = client.post(
+        "/v1/uploads", files={"file": ("song.m4a", BytesIO(b"ftypM4A"), "audio/x-m4a")}
+    )
+    assert m4a_resp.status_code == 201
+    assert m4a_resp.json()["content_type"] == "audio/x-m4a"
+
+    octet_resp = client.post(
+        "/v1/uploads",
+        files={"file": ("track.m4a", BytesIO(b"ftypM4A"), "application/octet-stream")},
+    )
+    assert octet_resp.status_code == 201
+    assert octet_resp.json()["content_type"] == "audio/mp4"
+
+    bad_octet = client.post(
+        "/v1/uploads",
+        files={"file": ("malware.exe", BytesIO(b"MZ"), "application/octet-stream")},
+    )
+    assert bad_octet.status_code == 415
+
+
 def test_rejects_job_for_unknown_upload() -> None:
     assert client.post("/v1/jobs", json={"upload_id": "missing"}).status_code == 404
 

@@ -1,6 +1,7 @@
 import math
 import time
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
 
@@ -91,9 +92,15 @@ def _hydrate_project_metadata(
 async def upload_audio(
     session: SessionDep, settings: SettingsDep, file: Annotated[UploadFile, File()]
 ) -> UploadResponse:
-    content_type = file.content_type or "application/octet-stream"
+    raw_type = (file.content_type or "").split(";", 1)[0].strip().lower()
+    content_type = raw_type or "application/octet-stream"
     if content_type not in settings.allowed_audio_types:
-        raise HTTPException(status_code=415, detail="Unsupported audio content type")
+        suffix = Path(file.filename or "").suffix.lower()
+        inferred = settings.allowed_audio_extensions.get(suffix)
+        if content_type in {"", "application/octet-stream"} and inferred:
+            content_type = inferred
+        else:
+            raise HTTPException(status_code=415, detail="Unsupported audio content type")
     try:
         object_key, size, sha256 = await save_upload(file, settings)
     except UploadTooLargeError as error:
