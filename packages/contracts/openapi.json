@@ -631,6 +631,111 @@
         "title": "KeyPoint",
         "type": "object"
       },
+      "LyricsAlignRequest": {
+        "properties": {
+          "adjust_notes": {
+            "default": true,
+            "title": "Adjust Notes",
+            "type": "boolean"
+          },
+          "clear_existing": {
+            "default": false,
+            "title": "Clear Existing",
+            "type": "boolean"
+          },
+          "detect_ornaments": {
+            "default": true,
+            "title": "Detect Ornaments",
+            "type": "boolean"
+          },
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "text": {
+            "default": "",
+            "maxLength": 100000,
+            "title": "Text",
+            "type": "string"
+          },
+          "use_asr": {
+            "default": true,
+            "title": "Use Asr",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "expected_revision"
+        ],
+        "title": "LyricsAlignRequest",
+        "type": "object"
+      },
+      "LyricsSource": {
+        "properties": {
+          "asr_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asr Model"
+          },
+          "detected_grace_notes": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Detected Grace Notes",
+            "type": "integer"
+          },
+          "format": {
+            "default": "plain",
+            "enum": [
+              "lrc",
+              "plain"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "generated_lrc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generated Lrc"
+          },
+          "matched_syllables": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Matched Syllables",
+            "type": "integer"
+          },
+          "method": {
+            "default": "manual",
+            "title": "Method",
+            "type": "string"
+          },
+          "raw_text": {
+            "default": "",
+            "title": "Raw Text",
+            "type": "string"
+          },
+          "total_syllables": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total Syllables",
+            "type": "integer"
+          }
+        },
+        "title": "LyricsSource",
+        "type": "object"
+      },
       "MelodyRequest": {
         "properties": {
           "expected_revision": {
@@ -1301,6 +1406,22 @@
             "title": "Id",
             "type": "string"
           },
+          "lyric": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lyric"
+          },
+          "lyric_melisma": {
+            "default": false,
+            "title": "Lyric Melisma",
+            "type": "boolean"
+          },
           "origin": {
             "enum": [
               "model",
@@ -1308,6 +1429,18 @@
             ],
             "title": "Origin",
             "type": "string"
+          },
+          "ornament": {
+            "anyOf": [
+              {
+                "const": "grace_before",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ornament"
           },
           "pitch_midi": {
             "maximum": 127.0,
@@ -1374,6 +1507,16 @@
               }
             ],
             "title": "Engine"
+          },
+          "lyrics_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LyricsSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "notes": {
             "items": {
@@ -2864,6 +3007,55 @@
           }
         },
         "summary": "Export Project Staff Svg"
+      }
+    },
+    "/v1/projects/{project_id}/lyrics": {
+      "post": {
+        "operationId": "align_lyrics_v1_projects__project_id__lyrics_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LyricsAlignRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScoreProject"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Align Lyrics"
       }
     },
     "/v1/projects/{project_id}/melody": {
