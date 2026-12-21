@@ -167,7 +167,7 @@ $("#vocal-preview").insertAdjacentHTML(
 );
 audio.insertAdjacentHTML(
   "afterend",
-  `<div class="field"><label>处理引擎</label><select id="engine"><option value="server-high" selected>Basic Pitch · Demucs</option><option value="server-experimental">GAME + F0 · 实验</option><option value="server-demo">后端演示 · 快速</option><option value="local">浏览器本地模式</option></select><small>GAME + F0 需单独构建并启动 quality Worker；标准 Worker 不支持</small></div>`,
+  `<div class="field hidden" id="engine-field"><label>处理引擎</label><select id="engine"><option value="server-experimental" selected>GAME + F0 · Demucs</option><option value="server-high">Basic Pitch · Demucs</option><option value="server-demo">后端演示 · 快速</option><option value="local">浏览器本地模式</option></select></div>`,
 );
 document
   .querySelector("aside")!
@@ -462,15 +462,16 @@ drop.addEventListener("drop", (e) => {
 const isolate = $<HTMLInputElement>("#isolate");
 const isolateField = isolate.closest<HTMLElement>(".field")!;
 isolateField.id = "local-isolate-field";
+const sensitivityField = $<HTMLSelectElement>("#sensitivity").closest<HTMLElement>(".field")!;
+sensitivityField.id = "local-sensitivity-field";
 isolate.addEventListener(
   "input",
   () => ($("#isolateValue").textContent = `${isolate.value}%`),
 );
 function syncEngineControls() {
-  isolateField.classList.toggle(
-    "hidden",
-    $<HTMLSelectElement>("#engine").value !== "local",
-  );
+  const isLocal = $<HTMLSelectElement>("#engine").value === "local";
+  isolateField.classList.toggle("hidden", !isLocal);
+  sensitivityField.classList.toggle("hidden", !isLocal);
 }
 $<HTMLSelectElement>("#engine").addEventListener("change", syncEngineControls);
 syncEngineControls();
