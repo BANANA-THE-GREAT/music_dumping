@@ -35,11 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [cpu, cu128]
-    if: >-
-      github.event_name != 'workflow_dispatch' ||
-      inputs.variant == 'all' ||
-      inputs.variant == matrix.variant
+        variant: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.variant != 'all') && format('["{0}"]', inputs.variant) || '["cpu", "cu128"]') }}
     steps:
       - uses: actions/checkout@v4
 
