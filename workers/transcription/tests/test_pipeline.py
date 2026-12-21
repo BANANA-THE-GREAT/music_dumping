@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from vss_worker.adapters import DetectedNote, EvidenceTranscription
-from vss_worker.pipeline import build_real_project, estimate_meter
+from vss_worker.pipeline import _estimate_bpm_and_offset, build_real_project, estimate_meter
 
 
 class FakeNormalizer:
@@ -141,3 +141,21 @@ def test_meter_estimator_detects_six_eight_and_falls_back_when_unclear() -> None
     assert estimate_meter(six_eight)[:2] == (6, 8)
     uniform = [DetectedNote(index * 0.5, index * 0.5 + 0.4, 60, 0.8) for index in range(8)]
     assert estimate_meter(uniform)[:2] == (4, 4)
+
+
+def test_tempo_and_offset_estimator_recovers_exact_bpm_and_beat_phase() -> None:
+    beat_sec = 60.0 / 90.0
+    offset_sec = 0.142
+    # Realistic 90 BPM vocal rhythm with mixed 8th/16th/dotted-8th intervals + small jitter.
+    pattern = [0.0, 0.5, 1.0, 1.5, 1.75, 2.25, 3.0, 3.5, 3.75, 4.25, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5]
+    notes: list[DetectedNote] = []
+    for bar in range(6):
+        for idx, b in enumerate(pattern):
+            jitter = ((idx % 3) - 1) * 0.008
+            start = offset_sec + (bar * 8 + b) * beat_sec + jitter
+            notes.append(DetectedNote(start, start + 0.25, 62 + (idx % 5), 0.9))
+    bpm, offset_ms, confidence, method = _estimate_bpm_and_offset(notes)
+    assert bpm == 90.0
+    assert abs(offset_ms - 142) <= 15
+    assert confidence > 0.7
+    assert method == "onset_phase_coherence"

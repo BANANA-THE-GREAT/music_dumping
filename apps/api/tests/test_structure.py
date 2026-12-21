@@ -152,8 +152,9 @@ def test_exports_preserve_variable_meter_key_and_sustained_note_identity() -> No
         (4, 3),
         (7, 3),
     ]
-    assert _jianpu_pitch(62, project, 0)[0] == 2
-    assert _jianpu_pitch(62, project, 5)[0] == 1
+    assert _jianpu_pitch(62, project, 0) == (2, 0, 0)
+    assert _jianpu_pitch(62, project, 5) == (1, 0, 0)
+    assert _jianpu_pitch(62, project, 7) == (2, 0, 0)  # A minor -> 1 = C, so D4 is 2
     xml = fromstring(project_to_musicxml(project))
     assert [
         node.findtext("time/beats")
@@ -173,6 +174,7 @@ def test_exports_preserve_variable_meter_key_and_sustained_note_identity() -> No
     assert midi.count(b"\xff\x51\x03") == 2
     svg = render_jianpu_svg(project).decode()
     assert 'data-change-beat="5"' in svg and "1 = D" in svg
+    assert 'data-change-beat="7"' in svg and "1 = C（A 小调）" in svg
     assert "6/8" in svg and "♩ = 60" in svg
     assert 'data-segment-start="7" data-segment-end="9" data-measure="3"' in svg
 

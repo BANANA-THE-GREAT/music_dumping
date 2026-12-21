@@ -39,6 +39,18 @@ def _beat_measure_info(project: ScoreProject, beat: float) -> tuple[int, float, 
     return len(measures) - 1, beat - bar.start, bar.duration
 
 
+def _jianpu_major_tonic(tonic: int, mode: str) -> int:
+    return (tonic + 3) % 12 if mode == "minor" else tonic % 12
+
+
+def _jianpu_key_label(tonic: int, mode: str) -> str:
+    tonic_name = PITCH_CLASS_NAMES[tonic % 12]
+    if mode == "minor":
+        major_name = PITCH_CLASS_NAMES[_jianpu_major_tonic(tonic, mode)]
+        return f"1 = {major_name}（{tonic_name} 小调）"
+    return f"1 = {tonic_name}"
+
+
 def _structure_labels(project: ScoreProject, start: float, end: float) -> list[tuple[float, str]]:
     labels: dict[float, list[str]] = {}
     def add(beat: float, text: str) -> None:
@@ -47,8 +59,7 @@ def _structure_labels(project: ScoreProject, start: float, end: float) -> list[t
     for meter in project.analysis.meter_map:
         add(meter.beat, f"{meter.numerator}/{meter.denominator}")
     for key in project.analysis.key_map:
-        add(key.beat, f"1 = {PITCH_CLASS_NAMES[key.tonic]}"
-            + (" 小调" if key.mode == "minor" else ""))
+        add(key.beat, _jianpu_key_label(key.tonic, key.mode))
     for tempo in project.analysis.tempo_map:
         add(beat_at_ms(tempo.time_ms, project.analysis.tempo_map), f"♩ = {tempo.bpm:g}")
     return [(beat, " · ".join(parts)) for beat, parts in sorted(labels.items())]
@@ -189,16 +200,17 @@ def _jianpu_pitch(
     key = at_beat(project.analysis.key_map, beat) if project.analysis.key_map else None
     tonic = key.tonic if key else 0
     mode = key.mode if key else "major"
-    intervals = (0, 2, 4, 5, 7, 9, 11) if mode == "major" else (0, 2, 3, 5, 7, 8, 10)
-    relative = (pitch_midi - tonic) % 12
+    major_tonic = _jianpu_major_tonic(tonic, mode)
+    intervals = (0, 2, 4, 5, 7, 9, 11)
+    relative = (pitch_midi - major_tonic) % 12
     degree_index = min(range(7), key=lambda index: abs(intervals[index] - relative))
     accidental = relative - intervals[degree_index]
     if accidental > 6:
         accidental -= 12
     if accidental < -6:
         accidental += 12
-    reference_tonic = 60 + tonic
-    octave = (pitch_midi - reference_tonic - intervals[degree_index]) // 12
+    reference_tonic = 60 + major_tonic
+    octave = (pitch_midi - reference_tonic) // 12
     return degree_index + 1, octave, accidental
 
 
@@ -215,9 +227,9 @@ def _jianpu_note_text(
 def _jianpu_metadata(project: ScoreProject) -> str:
     meter = _meter_at(project, 0)
     key = project.analysis.key_map[0] if project.analysis.key_map else None
-    tonic = PITCH_CLASS_NAMES[key.tonic % 12] if key else "C"
+    key_text = _jianpu_key_label(key.tonic, key.mode) if key else "1 = C"
     bpm = project.analysis.tempo_map[0].bpm if project.analysis.tempo_map else 120
-    return f"1 = {tonic} · {meter.numerator}/{meter.denominator} · ♩ = {bpm:g}"
+    return f"{key_text} · {meter.numerator}/{meter.denominator} · ♩ = {bpm:g}"
 
 
 def _duration_marks(duration: float) -> tuple[int, int]:

@@ -66,13 +66,17 @@ def synchronize_score_edits(
         pitch_changed = previous is None or previous.pitch_midi != updated.pitch_midi
 
         if timing_changed:
-            start_ms = ms_at_beat(updated.quantized_start, project.analysis.tempo_map)
+            offset_ms = project.quantization.offset_ms
+            start_ms = max(
+                0, ms_at_beat(updated.quantized_start, project.analysis.tempo_map) + offset_ms
+            )
             end_ms = max(
                 start_ms + 1,
                 ms_at_beat(
                     updated.quantized_start + updated.quantized_duration,
                     project.analysis.tempo_map,
-                ),
+                )
+                + offset_ms,
             )
             timing_edits += 1
             for source_id in updated.source_note_ids:
@@ -154,16 +158,13 @@ def boundary_quantized_duration(
     project: ScoreProject, note: ScoreNote, proposed_end_ms: int
 ) -> float:
     """Map a reviewed performance end to one readable score duration."""
-    end_beats = beat_at_ms(proposed_end_ms, project.analysis.tempo_map)
     settings = project.quantization
+    offset_beats = beat_at_ms(settings.offset_ms, project.analysis.tempo_map)
+    end_beats = beat_at_ms(proposed_end_ms, project.analysis.tempo_map) - offset_beats
     if not settings.enabled:
         return max(0.01, end_beats - note.quantized_start)
 
-    offset_beats = beat_at_ms(max(0, settings.offset_ms), project.analysis.tempo_map)
-    snapped_end = (
-        round((end_beats - offset_beats) / settings.grid) * settings.grid
-        + offset_beats
-    )
+    snapped_end = round(end_beats / settings.grid) * settings.grid
     # A boundary review must never create an unreadably short score value.
     return max(settings.grid, snapped_end - note.quantized_start)
 
@@ -172,20 +173,14 @@ def requantize(project: ScoreProject, request: RequantizeRequest) -> ScoreProjec
     tempo_map = request.tempo_map or [
         TempoPoint(time_ms=0, bpm=request.bpm), *project.analysis.tempo_map[1:]
     ]
-    offset_beats = beat_at_ms(max(0, request.offset_ms), tempo_map)
+    offset_beats = beat_at_ms(request.offset_ms, tempo_map)
     quantized: list[ScoreNote] = []
     for performance_note in project.performance_notes or []:
-        raw_start = beat_at_ms(performance_note.source_start_ms, tempo_map)
-        raw_end = beat_at_ms(performance_note.source_end_ms, tempo_map)
+        raw_start = beat_at_ms(performance_note.source_start_ms, tempo_map) - offset_beats
+        raw_end = beat_at_ms(performance_note.source_end_ms, tempo_map) - offset_beats
         if request.enabled:
-            snapped_start = (
-                round((raw_start - offset_beats) / request.grid) * request.grid
-                + offset_beats
-            )
-            snapped_end = (
-                round((raw_end - offset_beats) / request.grid) * request.grid
-                + offset_beats
-            )
+            snapped_start = round(raw_start / request.grid) * request.grid
+            snapped_end = round(raw_end / request.grid) * request.grid
             start = raw_start + (snapped_start - raw_start) * request.strength
             end = raw_end + (snapped_end - raw_end) * request.strength
             minimum_duration = (
@@ -194,6 +189,7 @@ def requantize(project: ScoreProject, request: RequantizeRequest) -> ScoreProjec
         else:
             start, end = raw_start, raw_end
             minimum_duration = 0.01
+        clamped_start = max(0.0, start)
         quantized.append(
             ScoreNote(
                 id=performance_note.id,
@@ -202,8 +198,8 @@ def requantize(project: ScoreProject, request: RequantizeRequest) -> ScoreProjec
                 source_note_ids=list(performance_note.source_note_ids),
                 pitch_midi=performance_note.pitch_midi,
                 confidence=performance_note.confidence,
-                quantized_start=max(0, start),
-                quantized_duration=max(minimum_duration, end - start),
+                quantized_start=clamped_start,
+                quantized_duration=max(minimum_duration, end - clamped_start),
                 origin=performance_note.origin,
             )
         )

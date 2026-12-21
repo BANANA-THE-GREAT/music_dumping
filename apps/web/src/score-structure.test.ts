@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Midi } from "@tonejs/midi";
 import type { ScoreStructure } from "@vocal-score/contracts";
-import { beatAtSeconds, secondsAtBeat, measureGrid, normalizeBeatMap } from "./score-structure";
+import { beatAtSeconds, secondsAtBeat, measureGrid, normalizeBeatMap, keyLabel, jianpuMajorTonic } from "./score-structure";
 import { displayQuantizedNotes, mappedAbc } from "./music";
 import { layoutJianpu, beatAtPoint, xAtBeat } from "./jianpu-layout";
 import { buildMidiBytes, buildMusicXml } from "./export";
@@ -73,5 +73,11 @@ describe("piecewise score structure", () => {
     // Beat 5 is at 3 seconds, and the roll spans 9 quarter-note beats.
     expect(svg).toContain('class="performance-note" x="500.00"');
     expect(svg).toContain('class="f0-track" points="500.00,');
+  });
+  it("formats minor keys using their relative major Jianpu signature", () => {
+    expect(jianpuMajorTonic({ tonic: 2, mode: "minor" })).toBe(5); // D minor -> F major
+    expect(jianpuMajorTonic({ tonic: 9, mode: "minor" })).toBe(0); // A minor -> C major
+    expect(keyLabel({ beat: 0, tonic: 2, mode: "minor" })).toBe("1 = F（D 小调）");
+    expect(keyLabel({ beat: 0, tonic: 0, mode: "major" })).toBe("1 = C");
   });
 });

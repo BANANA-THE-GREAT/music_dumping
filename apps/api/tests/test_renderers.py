@@ -149,6 +149,56 @@ def test_jianpu_svg_offsets_notes_with_the_same_start() -> None:
     assert positions["note-g4"] - positions["note-c4"] >= 44
 
 
+def test_jianpu_svg_writes_minor_keys_in_relative_major() -> None:
+    project = project_for_rendering()
+    project.analysis.key_map = [KeyPoint(beat=0, tonic=2, mode="minor")]  # D minor -> 1 = F
+    project.notes = [
+        ScoreNote(
+            id="note-d4",
+            source_start_ms=0,
+            source_end_ms=500,
+            source_note_ids=["d4"],
+            pitch_midi=62,
+            confidence=0.9,
+            quantized_start=0,
+            quantized_duration=1,
+            origin="model",
+        ),
+        ScoreNote(
+            id="note-f4",
+            source_start_ms=500,
+            source_end_ms=1000,
+            source_note_ids=["f4"],
+            pitch_midi=65,
+            confidence=0.9,
+            quantized_start=1,
+            quantized_duration=1,
+            origin="model",
+        ),
+        ScoreNote(
+            id="note-cs5",
+            source_start_ms=1000,
+            source_end_ms=1500,
+            source_note_ids=["cs5"],
+            pitch_midi=73,
+            confidence=0.9,
+            quantized_start=2,
+            quantized_duration=1,
+            origin="model",
+        ),
+    ]
+    from app.renderers import _jianpu_pitch
+
+    assert _jianpu_pitch(62, project, 0) == (6, -1, 0)  # D4 -> low 6
+    assert _jianpu_pitch(65, project, 1) == (1, 0, 0)  # F4 -> middle 1
+    assert _jianpu_pitch(67, project, 1) == (2, 0, 0)  # G4 -> 2
+    assert _jianpu_pitch(69, project, 1) == (3, 0, 0)  # A4 -> 3
+    assert _jianpu_pitch(72, project, 1) == (5, 0, 0)  # C5 -> 5
+    assert _jianpu_pitch(73, project, 2) == (5, 0, 1)  # C#5 -> #5
+    content = render_jianpu_svg(project).decode()
+    assert "1 = F（D 小调） · 4/4 · ♩ = 120 · 简谱版" in content
+
+
 def test_complex_jianpu_fixture_maintains_minimum_event_spacing() -> None:
     fixture = Path(__file__).parents[3] / "evaluation/fixtures/rendering-score-project.json"
     project = ScoreProject.model_validate(json.loads(fixture.read_text()))

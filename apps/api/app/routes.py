@@ -1030,7 +1030,7 @@ def refine_project_melody(
         )
         for note in performance_source
     ]
-    if len(project.analysis.tempo_map) > 1:
+    if len(project.analysis.tempo_map) > 1 or project.quantization.offset_ms != 0:
         meter = project.analysis.meter_map[0]
         key = project.analysis.key_map[0]
         requantize(project, RequantizeRequest(

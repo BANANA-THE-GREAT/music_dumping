@@ -1,3 +1,4 @@
+import math
 import statistics
 import time
 from pathlib import Path
@@ -69,7 +70,52 @@ def _runtime_device(adapter: object) -> str:
     return device if isinstance(device, str) else "worker-default"
 
 
-def _estimate_bpm(notes: list[DetectedNote]) -> float:
+def _circular_coherence(times: list[float], step: float) -> tuple[float, float]:
+    """Return (coherence R in [0, 1], phase offset in [0, step)) on a periodic grid."""
+    if not times or step <= 0:
+        return 0.0, 0.0
+    two_pi_over_step = 2.0 * math.pi / step
+    cos_sum = sum(math.cos(t * two_pi_over_step) for t in times)
+    sin_sum = sum(math.sin(t * two_pi_over_step) for t in times)
+    coherence = math.hypot(cos_sum, sin_sum) / len(times)
+    phase_fraction = (math.atan2(sin_sum, cos_sum) / (2.0 * math.pi)) % 1.0
+    return coherence, phase_fraction * step
+
+
+def _extract_audio_beats(audio_path: Path | None) -> tuple[float | None, list[float]]:
+    """Run full-mix beat tracking via librosa when available on a real audio file."""
+    if audio_path is None or not audio_path.exists():
+        return None, []
+    try:
+        import librosa  # type: ignore[import-not-found]
+        import soundfile as sf
+
+        samples, sample_rate = sf.read(audio_path, always_2d=False, dtype="float32")
+        if getattr(samples, "ndim", 1) > 1:
+            samples = samples.mean(axis=1)
+        if len(samples) < sample_rate * 3:
+            return None, []
+        target_sr = 22050
+        if sample_rate != target_sr:
+            samples = librosa.resample(samples, orig_sr=sample_rate, target_sr=target_sr)
+        onset_env = librosa.onset.onset_strength(y=samples, sr=target_sr)
+        tempo, beat_frames = librosa.beat.beat_track(
+            onset_envelope=onset_env, sr=target_sr, trim=False
+        )
+        tempo_value = float(tempo[0]) if getattr(tempo, "ndim", 0) > 0 else float(tempo)
+        beat_times = [float(t) for t in librosa.frames_to_time(beat_frames, sr=target_sr)]
+        if not math.isfinite(tempo_value) or tempo_value <= 0 or len(beat_times) < 4:
+            return None, []
+        while tempo_value < 65:
+            tempo_value *= 2
+        while tempo_value > 175:
+            tempo_value /= 2
+        return tempo_value, beat_times
+    except Exception:
+        return None, []
+
+
+def _estimate_bpm_median(notes: list[DetectedNote]) -> float:
     onsets = sorted({note.start_seconds for note in notes})
     intervals = [
         right - left for left, right in zip(onsets, onsets[1:], strict=False) if right - left > 0.1
@@ -82,6 +128,109 @@ def _estimate_bpm(notes: list[DetectedNote]) -> float:
     while bpm > 180:
         bpm /= 2
     return round(bpm, 2)
+
+
+def _estimate_bpm_and_offset(
+    notes: list[DetectedNote], audio_path: Path | None = None
+) -> tuple[float, int, float, str]:
+    """Estimate BPM and beat-0 offset (ms) using audio beats and note-onset phase coherence."""
+    onsets = sorted({note.start_seconds for note in notes})
+    audio_bpm, audio_beats = _extract_audio_beats(audio_path)
+
+    if len(onsets) < 8 and not audio_beats:
+        return _estimate_bpm_median(notes), 0, 0.55, "median_onset_interval"
+
+    def score_bpm(bpm: float) -> float:
+        beat_sec = 60.0 / bpm
+        pop_prior = math.exp(-0.5 * (math.log2(bpm / 100.0) / 0.45) ** 2)
+        if onsets:
+            r16, _ = _circular_coherence(onsets, beat_sec / 4.0)
+            r8, _ = _circular_coherence(onsets, beat_sec / 2.0)
+        else:
+            r16, r8 = 0.0, 0.0
+        if audio_bpm is not None and audio_beats:
+            r_audio, _ = _circular_coherence(audio_beats, beat_sec)
+            audio_octave_prior = max(
+                math.exp(-0.5 * (math.log2(bpm / ref) / 0.08) ** 2)
+                for ref in (audio_bpm, audio_bpm / 2.0, audio_bpm * 2.0)
+                if 60.0 <= ref <= 185.0
+            )
+            coherence = (
+                (0.55 * r16 + 0.15 * r8 + 0.30 * r_audio) if onsets else r_audio
+            )
+            return coherence * (0.35 + 0.65 * audio_octave_prior) * (0.7 + 0.3 * pop_prior)
+        return (0.75 * r16 + 0.25 * r8) * pop_prior
+
+    coarse = [(score_bpm(step / 4.0), step / 4.0) for step in range(260, 701)]  # 65.0..175.0
+    coarse.sort(reverse=True)
+    peaks: list[float] = []
+    for _, candidate in coarse:
+        if all(abs(candidate - existing) >= 3.0 for existing in peaks):
+            peaks.append(candidate)
+        if len(peaks) >= 4:
+            break
+
+    best_score, best_bpm = -1.0, 120.0
+    for peak in peaks:
+        low = max(65.0, peak - 0.6)
+        high = min(175.0, peak + 0.6)
+        steps = int(round((high - low) / 0.02))
+        for index in range(steps + 1):
+            candidate = low + index * 0.02
+            candidate_score = score_bpm(candidate)
+            if candidate_score > best_score:
+                best_score, best_bpm = candidate_score, candidate
+
+    # Snap near-integer DAW tempos when doing so preserves onset phase coherence.
+    nearest_int = round(best_bpm)
+    if abs(best_bpm - nearest_int) <= 0.15 and onsets:
+        r_best, _ = _circular_coherence(onsets, 60.0 / best_bpm / 4.0)
+        r_int, _ = _circular_coherence(onsets, 60.0 / nearest_int / 4.0)
+        if r_int >= 0.97 * r_best:
+            best_bpm = float(nearest_int)
+
+    best_bpm = round(best_bpm, 2)
+    beat_sec = 60.0 / best_bpm
+    sixteenth_sec = beat_sec / 4.0
+    r16, phase16 = _circular_coherence(onsets, sixteenth_sec) if onsets else (0.0, 0.0)
+    r_audio, phase_audio = _circular_coherence(audio_beats, beat_sec) if audio_beats else (0.0, 0.0)
+
+    offset_ms = 0
+    if max(r16, r_audio) >= 0.25:
+        if onsets:
+            best_slot_score = -1.0
+            best_offset_sec = phase16
+            slot_weights = (1.0, 0.1, 0.7, 0.05)
+            for slot_shift in range(4):
+                cand_offset = (phase16 + slot_shift * sixteenth_sec) % beat_sec
+                slot_score = 0.0
+                for t in onsets:
+                    slot = round((t - cand_offset) / sixteenth_sec) % 4
+                    slot_score += slot_weights[slot]
+                slot_score /= len(onsets)
+                if audio_beats:
+                    # Reward alignment with full-mix beat phase on slot 0.
+                    wrapped = (cand_offset - phase_audio + beat_sec / 2) % beat_sec
+                    phase_diff = abs(wrapped - beat_sec / 2)
+                    audio_align = max(0.0, 1.0 - phase_diff / (beat_sec * 0.25))
+                    slot_score = 0.6 * slot_score + 0.4 * audio_align
+                if slot_score > best_slot_score:
+                    best_slot_score = slot_score
+                    best_offset_sec = cand_offset
+            offset_ms = round(best_offset_sec * 1000)
+        else:
+            offset_ms = round(phase_audio * 1000)
+        if offset_ms < 15 or offset_ms > round(beat_sec * 1000) - 15:
+            offset_ms = 0
+
+    confidence = round(min(0.95, max(0.3, max(r16, r_audio))), 3)
+    method = "audio_beat_and_onset_phase" if audio_beats else "onset_phase_coherence"
+    return best_bpm, offset_ms, confidence, method
+
+
+def _estimate_bpm(notes: list[DetectedNote]) -> float:
+    bpm, _, _, _ = _estimate_bpm_and_offset(notes)
+    return bpm
 
 
 def _estimate_key(notes: list[DetectedNote]) -> tuple[int, str]:
@@ -201,16 +350,17 @@ def build_real_project(
     progress("tracking_beats", 0.76)
     started = time.perf_counter()
     melody = refine_melody(detected)
-    bpm = _estimate_bpm(melody)
+    bpm, offset_ms, tempo_confidence, tempo_method = _estimate_bpm_and_offset(melody, normalized)
     tonic, mode = _estimate_key(melody)
     numerator, denominator, meter_confidence = estimate_meter(melody)
     pipeline_steps.append(
         {
             "stage": "analyze_music",
-            "version": "1",
+            "version": "2",
             "parameters": {
                 "elapsed_ms": round((time.perf_counter() - started) * 1000, 2),
-                "tempo_method": "median_onset_interval",
+                "tempo_method": tempo_method,
+                "tempo_offset_ms": offset_ms,
                 "key_method": "krumhansl_schmuckler",
                 "meter_method": "accent_cycle",
                 "device": "cpu",
@@ -218,8 +368,8 @@ def build_real_project(
         }
     )
     progress("postprocessing", 0.86)
-    notes = quantized_notes(melody, bpm)
-    performance_source = quantized_notes(melody, bpm, monophonic=False)
+    notes = quantized_notes(melody, bpm, offset_ms=offset_ms)
+    performance_source = quantized_notes(melody, bpm, monophonic=False, offset_ms=offset_ms)
     performance_notes = [
         {
             key: value
@@ -267,11 +417,18 @@ def build_real_project(
             "tempo_map": [{"time_ms": 0, "bpm": bpm}],
             "meter_map": [{"beat": 0, "numerator": numerator, "denominator": denominator}],
             "key_map": [{"beat": 0, "tonic": tonic, "mode": mode}],
-            "confidence": {"tempo": 0.65, "meter": meter_confidence, "key": 0.6},
+            "confidence": {"tempo": tempo_confidence, "meter": meter_confidence, "key": 0.6},
         },
         "notes": notes,
         "performance_notes": performance_notes,
-        "raw_notes": quantized_notes(detected, bpm, monophonic=False),
+        "quantization": {
+            "enabled": True,
+            "grid": 0.25,
+            "strength": 1.0,
+            "offset_ms": offset_ms,
+            "conflicts": [],
+        },
+        "raw_notes": quantized_notes(detected, bpm, monophonic=False, offset_ms=offset_ms),
         "transcription_evidence": transcription_evidence,
         "pipeline": [
             {

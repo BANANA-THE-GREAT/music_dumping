@@ -2,6 +2,7 @@ import time
 from copy import deepcopy
 from io import BytesIO
 
+import pytest
 from app.config import get_settings
 from app.database import SessionLocal
 from app.main import app
@@ -397,6 +398,8 @@ def test_requantize_supports_disabled_partial_and_triplet_grids() -> None:
     assert disabled["quantization"]["enabled"] is False
     assert disabled["quantization"]["grid"] == 1 / 6
 
+    note1 = project["performance_notes"][1]
+    shifted_start_1 = note1["source_start_ms"] / 500 - 0.08
     partial = client.post(
         f"/v1/projects/{project['project_id']}/requantize",
         json={
@@ -412,10 +415,34 @@ def test_requantize_supports_disabled_partial_and_triplet_grids() -> None:
             "offset_ms": 40,
         },
     ).json()
-    snapped = round((raw_start - 0.08) / (1 / 3)) * (1 / 3) + 0.08
-    assert partial["notes"][0]["quantized_start"] == (raw_start + snapped) / 2
+    snapped_1 = round(shifted_start_1 / (1 / 3)) * (1 / 3)
+    assert partial["notes"][0]["quantized_start"] == 0.0
+    assert partial["notes"][1]["quantized_start"] == pytest.approx(
+        (shifted_start_1 + snapped_1) / 2
+    )
     assert partial["quantization"]["strength"] == 0.5
     assert partial["quantization"]["offset_ms"] == 40
+
+    # Full quantization with a beat-0 offset must land cleanly on the score grid, not grid + offset.
+    full = client.post(
+        f"/v1/projects/{project['project_id']}/requantize",
+        json={
+            "expected_revision": partial["revision"],
+            "bpm": 120,
+            "numerator": 4,
+            "denominator": 4,
+            "tonic": 0,
+            "mode": "major",
+            "enabled": True,
+            "grid": 0.25,
+            "strength": 1.0,
+            "offset_ms": 140,
+        },
+    ).json()
+    for score_note in full["notes"]:
+        assert score_note["quantized_start"] * 4 == pytest.approx(
+            round(score_note["quantized_start"] * 4)
+        )
 
 
 def test_requantize_supports_piecewise_tempo_map() -> None:

@@ -49,4 +49,22 @@ describe("score pipeline", () => {
     ];
     expect(displayQuantizedNotes(projectNotes, 120)).toHaveLength(2);
   });
+  it("maps minor keys to relative-major Jianpu degrees and octaves", () => {
+    const projectNotes = [62, 65, 67, 69, 72, 73].map((pitch_midi, index) => ({
+      pitch_midi,
+      confidence: 0.9,
+      quantized_start: index,
+      quantized_duration: 1,
+    }));
+    // D minor (tonic 2) => 1 = F (F4 = MIDI 65), so D4 is low 6, F4..C5 are 1..5, C#5 is #5.
+    const notes = displayQuantizedNotes(projectNotes, 90, 62, "minor");
+    expect(notes.map((n) => [n.degree, n.octave, n.accidental])).toEqual([
+      [6, -1, 0],
+      [1, 0, 0],
+      [2, 0, 0],
+      [3, 0, 0],
+      [5, 0, 0],
+      [5, 0, 1],
+    ]);
+  });
 });

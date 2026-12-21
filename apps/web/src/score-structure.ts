@@ -54,8 +54,15 @@ export function measureGrid(end: number, meters: MeterPoint[]): ScoreMeasure[] {
   }
   return bars;
 }
+export function jianpuMajorTonic(key: Pick<KeyPoint, "tonic" | "mode">) {
+  const tonic = ((key.tonic % 12) + 12) % 12;
+  return key.mode === "minor" ? (tonic + 3) % 12 : tonic;
+}
 export function keyLabel(key: KeyPoint) {
-  return `1 = ${KEY_NAMES[key.tonic]}${key.mode === "minor" ? " 小调" : ""}`;
+  const tonic = KEY_NAMES[((key.tonic % 12) + 12) % 12];
+  return key.mode === "minor"
+    ? `1 = ${KEY_NAMES[jianpuMajorTonic(key)]}（${tonic} 小调）`
+    : `1 = ${tonic}`;
 }
 export function abcKey(key: KeyPoint) {
   return KEY_NAMES[key.tonic].replace("♯", "#").replace("♭", "b") + (key.mode === "minor" ? "m" : "");

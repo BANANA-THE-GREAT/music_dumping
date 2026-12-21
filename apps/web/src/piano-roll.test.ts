@@ -83,4 +83,16 @@ describe("piano roll", () => {
     expect(svg).toContain('class="performance-note"');
     expect(svg).toContain("roll-note conflict");
   });
+
+  it("shifts performance overlays by quantization offsetMs to align with quantized beat 0", () => {
+    const svg = renderPianoRoll(notes, null, 400, 140, {
+      bpm: 120,
+      offsetMs: 250,
+      frames: [],
+      boundaries: [],
+      performanceNotes: [{ startSeconds: 0.25, endSeconds: 0.75, pitchMidi: 60 }],
+    });
+    // Beat 0 is anchored at 250ms, so performance start at 0.25s aligns to x = 0.00.
+    expect(svg).toContain('class="performance-note" x="0.00"');
+  });
 });

@@ -4,7 +4,6 @@ import type { RawNote, ScoreNote } from "./types";
 import { scoreMeasures, structuredMeasures } from "./notation";
 
 const MAJOR_SCALE = [0, 2, 4, 5, 7, 9, 11];
-const MINOR_SCALE = [0, 2, 3, 5, 7, 8, 10];
 const PITCH_NAMES = [
   "C",
   "^C",
@@ -28,13 +27,16 @@ export function decorateNote(
   keyMidi: number,
   mode: "major" | "minor",
 ): ScoreNote {
-  const relative = note.pitchMidi - keyMidi;
+  // Standard movable-do Jianpu writes minor keys in their relative major (1 = relative major, 6 = minor tonic).
+  const tonicPc = ((keyMidi % 12) + 12) % 12;
+  const majorPc = mode === "minor" ? (tonicPc + 3) % 12 : tonicPc;
+  const referenceMidi = keyMidi - tonicPc + majorPc;
+  const relative = note.pitchMidi - referenceMidi;
   const octave = Math.floor(relative / 12);
   const pc = ((relative % 12) + 12) % 12;
   let degreeIndex = 0;
   let accidental = 99;
-  const scale = mode === "major" ? MAJOR_SCALE : MINOR_SCALE;
-  scale.forEach((value, index) => {
+  MAJOR_SCALE.forEach((value, index) => {
     const difference = pc - value;
     if (Math.abs(difference) < Math.abs(accidental)) {
       degreeIndex = index;

@@ -22,7 +22,7 @@ import {
 import { JianpuEditor } from "./jianpu-editor";
 import { NoteSelection, moveSelection } from "./note-selection";
 import { StructureEditor } from "./structure-editor";
-import { defaultStructure, secondsAtBeat, beatAtSeconds } from "./score-structure";
+import { defaultStructure, secondsAtBeat, beatAtSeconds, keyLabel } from "./score-structure";
 import { ScorePlayer } from "./playback";
 import { pianoRollMetrics, renderPianoRoll } from "./piano-roll";
 import { TaskProgressPanel } from "./task-progress";
@@ -1679,7 +1679,7 @@ async function render() {
   jianpuEditor.render(
     notes, scoreHistory.value.map((note) => note.id),
     (analysis.meter * 4) / analysis.meterDenominator,
-    `1 = ${KEYS[analysis.keyPitchClass]}${analysis.mode === "minor" ? " 小调" : ""}　${analysis.meter}/${analysis.meterDenominator}　♩ = ${analysis.bpm}`,
+    `${keyLabel({ beat: 0, tonic: analysis.keyPitchClass, mode: analysis.mode })}　${analysis.meter}/${analysis.meterDenominator}　♩ = ${analysis.bpm}`,
     currentStructure(),
   );
   const evidenceProject =
@@ -1724,6 +1724,7 @@ async function render() {
     {
           bpm: analysis.bpm,
           structure: currentStructure(),
+          offsetMs: serverProject?.quantization?.offset_ms ?? 0,
           frames: $<HTMLInputElement>("#show-f0").checked ? f0Frames : [],
           boundaries: boundaryMarkers,
           performanceNotes,
@@ -2282,7 +2283,12 @@ play.addEventListener("click", async () => {
       $<HTMLSelectElement>("#playback-speed").value,
     );
     const playbackMode = $<HTMLSelectElement>("#playback-mode").value;
-    const offsetSeconds = Number($<HTMLInputElement>("#audio-offset").value || 0) / 1000;
+    const quantizationOffsetSeconds = performancePlayback
+      ? 0
+      : (serverProject?.quantization?.offset_ms ?? 0) / 1000;
+    const offsetSeconds =
+      Number($<HTMLInputElement>("#audio-offset").value || 0) / 1000 +
+      quantizationOffsetSeconds;
     const audioEnabled = playbackMode !== "score";
     const sourceEnabled = playbackMode === "source" || playbackMode === "mix-source";
     const vocalsEnabled = playbackMode === "vocals" || playbackMode === "mix-vocals";

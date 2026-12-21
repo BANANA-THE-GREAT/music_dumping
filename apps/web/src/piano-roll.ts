@@ -1,4 +1,4 @@
-import { beatAtSeconds, secondsAtBeat, measureGrid } from "./score-structure";
+import { beatAtSeconds, measureGrid } from "./score-structure";
 import type { F0Frame, ScoreStructure } from "@vocal-score/contracts";
 import type { ScoreNote } from "./types";
 import { scoreRests } from "./notation";
@@ -28,6 +28,7 @@ export interface PianoRollBoundaryMarker {
 export interface PianoRollEvidence {
   bpm: number;
   structure?: ScoreStructure;
+  offsetMs?: number;
   frames: F0Frame[];
   boundaries: PianoRollBoundaryMarker[];
   performanceNotes?: Array<{
@@ -76,7 +77,11 @@ export function renderPianoRoll(
   const performanceNotes = evidence?.performanceNotes ?? [];
   const bpm = evidence?.bpm || 120;
   const tempo = evidence?.structure?.tempo_map ?? [{ time_ms: 0, bpm }];
-  const performanceEndBeat = beatAtSeconds(Math.max(...performanceNotes.map((note) => note.endSeconds), 0), tempo);
+  const offsetBeats = beatAtSeconds((evidence?.offsetMs ?? 0) / 1000, tempo);
+  const performanceEndBeat = Math.max(
+    0,
+    beatAtSeconds(Math.max(...performanceNotes.map((note) => note.endSeconds), 0), tempo) - offsetBeats,
+  );
   const endBeat = Math.max(baseMetrics.endBeat, performanceEndBeat, 4);
   const lowPitch =
     Math.min(
@@ -121,11 +126,11 @@ export function renderPianoRoll(
       return `<rect data-note="${rect.index}" x="${rect.x.toFixed(2)}" y="${rect.y.toFixed(2)}" width="${rect.width.toFixed(2)}" height="${rect.height.toFixed(2)}" class="roll-note${selectedIndex === rect.index ? " selected" : ""}${conflict ? " conflict" : ""}"><title>MIDI ${rect.pitch}${conflict ? " · 同起点冲突" : ""}</title></rect>`;
     })
     .join("");
-  const durationSeconds = secondsAtBeat(endBeat, tempo);
   const pitchY = (pitch: number) =>
     ((highPitch - pitch + 0.5) / (highPitch - lowPitch + 1)) * height;
+  const timeToBeat = (seconds: number) => beatAtSeconds(seconds, tempo) - offsetBeats;
   const timeX = (seconds: number) =>
-    Math.max(0, Math.min(width, (beatAtSeconds(seconds, tempo) / endBeat) * width));
+    Math.max(0, Math.min(width, (timeToBeat(seconds) / endBeat) * width));
   const threshold = evidence?.periodicityThreshold ?? 0.4;
   const performanceRects = performanceNotes
     .map((note) => {
@@ -139,9 +144,11 @@ export function renderPianoRoll(
   let currentRun: string[] = [];
   for (const frame of evidence?.frames ?? []) {
     const pitch = 69 + 12 * Math.log2(frame.f0_hz / 440);
+    const frameBeat = timeToBeat(frame.time_seconds);
     const visible =
       frame.periodicity >= threshold &&
-      frame.time_seconds <= durationSeconds &&
+      frameBeat >= 0 &&
+      frameBeat <= endBeat &&
       Number.isFinite(pitch) &&
       pitch >= lowPitch &&
       pitch <= highPitch;

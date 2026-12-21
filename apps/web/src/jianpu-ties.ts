@@ -1,5 +1,5 @@
 import type { ScoreStructure } from "@vocal-score/contracts";
-import { atBeat } from "./score-structure";
+import { atBeat, jianpuMajorTonic } from "./score-structure";
 import type { JianpuGlyph, JianpuLayout, JianpuMeasure, Point } from "./jianpu-layout";
 import type { ScoreNote } from "./types";
 
@@ -48,7 +48,7 @@ export function layoutJianpuTies(layout: JianpuLayout, notes: ScoreNote[], struc
         const measures = layout.measures.filter((bar) => bar.y === first.measure.y && !bar.extra);
         const top = Math.min(...row.map(({ glyph }) => {
           const octave = structure
-            ? Math.floor((notes[index].pitchMidi - 60 - atBeat(structure.key_map, glyph.start).tonic) / 12)
+            ? Math.floor((notes[index].pitchMidi - 60 - jianpuMajorTonic(atBeat(structure.key_map, glyph.start))) / 12)
             : notes[index].octave;
           return glyph.y - 8 - Math.max(0, octave) * 5;
         }));

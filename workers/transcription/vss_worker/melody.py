@@ -38,6 +38,7 @@ class QuantizationConfig:
     grid: float = 0.25
     monophonic: bool = True
     resolve_start_conflicts: bool = True
+    offset_ms: int = 0
 
 
 @dataclass(frozen=True)
@@ -217,12 +218,17 @@ def refine_melody(
 
 
 def quantized_notes(
-    notes: list[DetectedNote], bpm: float, *, monophonic: bool = True, grid: float = 0.25
+    notes: list[DetectedNote],
+    bpm: float,
+    *,
+    monophonic: bool = True,
+    grid: float = 0.25,
+    offset_ms: int = 0,
 ) -> list[dict[str, object]]:
     return quantize_with_diagnostics(
         notes,
         bpm,
-        QuantizationConfig(grid=grid, monophonic=monophonic),
+        QuantizationConfig(grid=grid, monophonic=monophonic, offset_ms=offset_ms),
     ).notes
 
 
@@ -237,11 +243,20 @@ def quantize_with_diagnostics(
     if config.grid <= 0:
         raise ValueError("grid must be positive")
     beat = 60 / bpm
+    offset_seconds = config.offset_ms / 1000
     result: list[dict[str, object]] = []
     decisions: list[NoteDecision] = []
     for detected_note in _identified(notes):
-        start = round(detected_note.start_seconds / beat / config.grid) * config.grid
-        end = round(detected_note.end_seconds / beat / config.grid) * config.grid
+        start = max(
+            0.0,
+            round((detected_note.start_seconds - offset_seconds) / beat / config.grid)
+            * config.grid,
+        )
+        end = max(
+            start,
+            round((detected_note.end_seconds - offset_seconds) / beat / config.grid)
+            * config.grid,
+        )
         identity = ":".join(
             (
                 detected_note.source_id or "",
