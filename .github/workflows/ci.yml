@@ -26,7 +26,7 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-      - run: pip install -e ".[dev]"
+      - run: pip install -c requirements/api.lock -e ".[dev]"
       - run: ruff check apps/api workers
       - run: mypy apps/api/app workers/transcription/vss_worker
       - run: pytest
