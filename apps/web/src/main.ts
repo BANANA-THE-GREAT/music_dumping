@@ -288,10 +288,21 @@ $(".jp-editor-toolbar").insertAdjacentHTML(
 );
 const scoreViewHeader = document.createElement("div");
 scoreViewHeader.className = "score-view-header";
+const scoreViewTop = document.createElement("div");
+scoreViewTop.className = "score-view-top";
 const scoreViewTabs = $(".tabs");
 scoreViewTabs.setAttribute("aria-label", "谱面视图");
-scoreViewHeader.append($(".jianpu-meta"), scoreViewTabs);
+scoreViewTop.append($(".jianpu-meta"), scoreViewTabs);
+scoreViewHeader.append(scoreViewTop, $(".toolbar"));
 $(".score-shell").before(scoreViewHeader);
+const syncScoreHeaderHeight = () => {
+  const height = Math.round(scoreViewHeader.getBoundingClientRect().height);
+  if (height > 0) {
+    $("article").style.setProperty("--score-header-height", `${height}px`);
+  }
+};
+new ResizeObserver(syncScoreHeaderHeight).observe(scoreViewHeader);
+syncScoreHeaderHeight();
 let scoreHistory: ScoreHistory | null = null;
 let f0Frames: F0Frame[] = [];
 let f0ProjectId: string | null = null;

@@ -45,7 +45,7 @@
 
 .score-tools {
   position: sticky;
-  top: 64px;
+  top: calc(var(--score-header-height, 96px) + 12px);
   z-index: 6;
   grid-area: tools;
   display: grid;
@@ -61,15 +61,37 @@
   top: 0;
   z-index: 9;
   display: flex;
-  align-items: center;
-  gap: 16px;
-  min-height: 52px;
+  flex-direction: column;
+  gap: 8px;
   margin: 0 -4px;
-  padding: 10px 4px;
+  padding: 10px 4px 8px;
   background: #fffdf8;
   border-bottom: 1px solid #ded6ca;
   box-shadow: 0 2px 8px rgba(89, 75, 51, 0.06);
+}
+
+.score-view-top {
+  display: flex;
+  align-items: center;
+  gap: 16px;
   overflow-x: auto;
+}
+
+.score-view-header .toolbar {
+  padding-bottom: 0;
+  border-bottom: 0;
+  overflow-x: auto;
+}
+
+.score-view-header .toolbar .actions {
+  flex-wrap: nowrap;
+}
+
+.score-view-header .toolbar select,
+.score-view-header .toolbar button {
+  padding: 5px 9px;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .score-view-header .jianpu-meta {
@@ -1006,7 +1028,7 @@
     gap: 8px;
   }
   .score-tools {
-    top: 53px;
+    top: calc(var(--score-header-height, 96px) - 1px);
     display: flex;
     align-items: center;
     overflow-x: auto;
@@ -1045,7 +1067,7 @@
 /* The interactive numbered score owns its SVG geometry; legacy HTML styles stay scoped out. */
 #jianpu:has(.jp-editor-canvas) { display: block; padding: 0 0 16px; overflow: visible; }
 #jianpu.hidden { display: none; }
-.jp-editor-sticky { position: sticky; top: 51px; z-index: 7; background: #fffdf8; padding: 10px 0 4px; border-bottom: 1px solid #ede6da; margin-bottom: 6px; }
+.jp-editor-sticky { position: sticky; top: calc(var(--score-header-height, 96px) - 1px); z-index: 7; background: #fffdf8; padding: 8px 0 4px; border-bottom: 1px solid #ede6da; margin-bottom: 6px; }
 .jp-editor-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .jp-editor-toolbar button { padding: 5px 10px; border: 1px solid #d7cfc0; background: #fffdf8; cursor: pointer; font-size: 12px; }
 .jp-editor-toolbar output { margin-left: auto; font-size: 12px; color: #71695e; }
