@@ -8,6 +8,9 @@ export interface EditableNote {
   quantized_start: number;
   quantized_duration: number;
   origin: "model" | "user";
+  lyric?: string | null;
+  lyric_melisma?: boolean;
+  ornament?: "grace_before" | null;
 }
 
 export type ScoreCommand =
@@ -17,7 +20,9 @@ export type ScoreCommand =
   | { type: "move"; noteId: string; start: number; pitch: number }
   | { type: "resize"; noteId: string; duration: number }
   | { type: "split"; noteId: string; at: number; rightId: string }
-  | { type: "merge"; leftId: string; rightId: string };
+  | { type: "merge"; leftId: string; rightId: string }
+  | { type: "set_ornament"; noteId: string; ornament: "grace_before" | null }
+  | { type: "set_lyric"; noteId: string; lyric: string | null; lyricMelisma?: boolean };
 
 const clone = (notes: EditableNote[]) =>
   notes.map((note) => ({
@@ -104,6 +109,29 @@ export function applyCommand(notes: EditableNote[], command: ScoreCommand): Edit
           },
         ];
       });
+    case "set_ornament":
+      return next.map((note) =>
+        note.id === command.noteId
+          ? {
+              ...note,
+              ornament: command.ornament,
+              lyric: command.ornament === "grace_before" ? null : note.lyric,
+              lyric_melisma: command.ornament === "grace_before" ? false : note.lyric_melisma,
+              origin: "user" as const,
+            }
+          : note,
+      );
+    case "set_lyric":
+      return next.map((note) =>
+        note.id === command.noteId
+          ? {
+              ...note,
+              lyric: command.lyric,
+              lyric_melisma: command.lyricMelisma ?? false,
+              origin: "user" as const,
+            }
+          : note,
+      );
     case "merge": {
       const left = next.find((note) => note.id === command.leftId);
       const right = next.find((note) => note.id === command.rightId);

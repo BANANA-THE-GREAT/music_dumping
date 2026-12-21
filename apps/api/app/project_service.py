@@ -174,6 +174,7 @@ def requantize(project: ScoreProject, request: RequantizeRequest) -> ScoreProjec
         TempoPoint(time_ms=0, bpm=request.bpm), *project.analysis.tempo_map[1:]
     ]
     offset_beats = beat_at_ms(request.offset_ms, tempo_map)
+    existing_by_id = {note.id: note for note in project.notes}
     quantized: list[ScoreNote] = []
     for performance_note in project.performance_notes or []:
         raw_start = beat_at_ms(performance_note.source_start_ms, tempo_map) - offset_beats
@@ -190,6 +191,7 @@ def requantize(project: ScoreProject, request: RequantizeRequest) -> ScoreProjec
             start, end = raw_start, raw_end
             minimum_duration = 0.01
         clamped_start = max(0.0, start)
+        existing = existing_by_id.get(performance_note.id)
         quantized.append(
             ScoreNote(
                 id=performance_note.id,
@@ -201,6 +203,9 @@ def requantize(project: ScoreProject, request: RequantizeRequest) -> ScoreProjec
                 quantized_start=clamped_start,
                 quantized_duration=max(minimum_duration, end - clamped_start),
                 origin=performance_note.origin,
+                lyric=existing.lyric if existing is not None else None,
+                lyric_melisma=existing.lyric_melisma if existing is not None else False,
+                ornament=existing.ornament if existing is not None else None,
             )
         )
     if request.enabled and request.strength >= 0.999:

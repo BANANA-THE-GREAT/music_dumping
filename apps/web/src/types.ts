@@ -13,6 +13,9 @@ export interface ScoreNote extends RawNote {
   degree: number;
   accidental: number;
   octave: number;
+  lyric?: string | null;
+  lyricMelisma?: boolean;
+  ornament?: "grace_before" | null;
 }
 
 export interface MusicalAnalysis {

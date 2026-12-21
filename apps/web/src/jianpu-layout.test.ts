@@ -24,4 +24,18 @@ describe("jianpu editing geometry", () => {
     for (let i = 1; i < bar.glyphs.length; i++)
       expect(bar.glyphs[i].x - bar.glyphs[i - 1].x).toBeGreaterThanOrEqual(26);
   });
+  it("attaches leading grace notes to their host note without leaving a rest", () => {
+    const notes = [
+      { ...base, startBeat: 0, durationBeats: 0.75, lyric: "不" },
+      { ...base, startBeat: 0.75, durationBeats: 0.25, ornament: "grace_before" as const },
+      { ...base, startBeat: 1, durationBeats: 1, lyric: "堪" },
+    ];
+    const layout = layoutJianpu(notes, 600, 4);
+    const bar = layout.measures[0];
+    const hostGlyph = bar.glyphs.find((g) => g.index === 2);
+    expect(hostGlyph?.graceNotes).toEqual([1]);
+    // Previous note absorbed the 0.25 pickup beat so no spurious rest appears before beat 1.
+    expect(bar.glyphs.some((g) => g.index === null && g.start < 1)).toBe(false);
+    expect(intersectingNotes(layout, { x: 0, y: 0, width: layout.width, height: layout.height })).toEqual([0, 2, 1]);
+  });
 });

@@ -427,8 +427,10 @@ def render_jianpu_svg(project: ScoreProject) -> bytes:
         current_width += layout[-1]
     if current_system:
         systems.append(current_system)
+    has_lyrics = any(note.lyric for note in notes)
+    line_height = 152 if has_lyrics else 132
     line_count = len(systems)
-    height = max(500, JIANPU_TOP + line_count * JIANPU_LINE_HEIGHT + 100)
+    height = max(500, JIANPU_TOP + line_count * line_height + 90)
     content: list[str] = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{JIANPU_WIDTH}" height="{height}" '
         f'viewBox="0 0 {JIANPU_WIDTH} {height}" role="img" aria-label="简谱">',
@@ -438,13 +440,16 @@ def render_jianpu_svg(project: ScoreProject) -> bytes:
         ".jp-bar{stroke:#201d19;stroke-width:1.5}.jp-rest{font-family:serif;"
         "font-size:28px;fill:#5f584e}.jp-tie{fill:none;stroke:#201d19;"
         "stroke-width:1.5}.jp-underline{stroke:#201d19;stroke-width:1.8}"
+        '.jp-lyric{font-family:"Noto Sans SC",sans-serif;font-size:16px;fill:#3f382f}'
+        '.jp-grace{font-family:"Noto Sans SC",sans-serif;font-size:17px;'
+        "font-weight:600;fill:#5b5246}"
         ".jp-meta{font-family:sans-serif;font-size:15px;"
         "fill:#5f584e}</style>",
         _svg_text(JIANPU_WIDTH / 2, 45, project.score_name or project.source.file_name, 26),
         _svg_text(JIANPU_WIDTH / 2, 74, f"{_jianpu_metadata(project)} · 简谱版", 15),
     ]
     for line, system in enumerate(systems):
-        top = JIANPU_TOP + line * JIANPU_LINE_HEIGHT
+        top = JIANPU_TOP + line * line_height
         minimum_width = sum(layout[-1] for layout in system)
         extra_width = max(0.0, system_width - minimum_width) / len(system)
         measure_widths = [layout[-1] + extra_width for layout in system]
@@ -506,6 +511,9 @@ def render_jianpu_svg(project: ScoreProject) -> bytes:
                         + label_width / 2
                     )
                 )
+                ornament_attr = (
+                    f' data-ornament="{escape(note.ornament)}"' if note.ornament else ""
+                )
                 content.append(
                     f'<g data-note-id="{escape(note.id)}" '
                     f'data-source-note-ids="{source_ids}" '
@@ -515,29 +523,51 @@ def render_jianpu_svg(project: ScoreProject) -> bytes:
                     f'data-segment-end="{segment_end:.6g}" '
                     f'data-measure="{measure + 1}" '
                     f'data-continuation="{str(continuation).lower()}" '
-                    f'data-layout-x="{x:.2f}">'
+                    f'data-layout-x="{x:.2f}"{ornament_attr}>'
                 )
                 if not continuation:
-                    content.append(_svg_text(x, top + 10, label, 32))
-                    for index in range(abs(octave)):
-                        dot_y = top - 18 - index * 9 if octave > 0 else top + 34 + index * 9
+                    if note.ornament == "grace_before":
                         content.append(
-                            f'<circle cx="{x:.2f}" cy="{dot_y:.2f}" '
-                            f'r="2.8" class="jp-octave-dot" />'
+                            f'<text x="{x:.2f}" y="{top - 6:.2f}" class="jp-grace" '
+                            f'text-anchor="middle">{escape(label)}</text>'
                         )
-                    underlines, rhythm_dots = _duration_marks(note.quantized_duration)
-                    for index in range(underlines):
-                        underline_y = top + 20 + index * 6
                         content.append(
-                            f'<line x1="{x - 13:.2f}" y1="{underline_y:.2f}" '
-                            f'x2="{x + 13:.2f}" y2="{underline_y:.2f}" '
-                            f'class="jp-underline" />'
+                            f'<line x1="{x - 7:.2f}" y1="{top - 1:.2f}" '
+                            f'x2="{x + 7:.2f}" y2="{top - 1:.2f}" class="jp-underline" />'
                         )
-                    for index in range(rhythm_dots):
                         content.append(
-                            f'<circle cx="{x + 21 + index * 8:.2f}" cy="{top + 2:.2f}" '
-                            f'r="2.8" class="jp-rhythm-dot" />'
+                            f'<path d="M {x + 4:.2f} {top + 2:.2f} '
+                            f'Q {x + 12:.2f} {top + 10:.2f} {x + 18:.2f} {top + 4:.2f}" '
+                            f'class="jp-tie" />'
                         )
+                    else:
+                        content.append(_svg_text(x, top + 10, label, 32))
+                        for index in range(abs(octave)):
+                            dot_y = top - 18 - index * 9 if octave > 0 else top + 34 + index * 9
+                            content.append(
+                                f'<circle cx="{x:.2f}" cy="{dot_y:.2f}" '
+                                f'r="2.8" class="jp-octave-dot" />'
+                            )
+                        underlines, rhythm_dots = _duration_marks(note.quantized_duration)
+                        for index in range(underlines):
+                            underline_y = top + 20 + index * 6
+                            content.append(
+                                f'<line x1="{x - 13:.2f}" y1="{underline_y:.2f}" '
+                                f'x2="{x + 13:.2f}" y2="{underline_y:.2f}" '
+                                f'class="jp-underline" />'
+                            )
+                        for index in range(rhythm_dots):
+                            content.append(
+                                f'<circle cx="{x + 21 + index * 8:.2f}" cy="{top + 2:.2f}" '
+                                f'r="2.8" class="jp-rhythm-dot" />'
+                            )
+                        if note.lyric:
+                            lower_dots = abs(octave) if octave < 0 else 0
+                            lyric_y = top + 46 + underlines * 6 + lower_dots * 9
+                            content.append(
+                                f'<text x="{x:.2f}" y="{lyric_y:.2f}" class="jp-lyric" '
+                                f'text-anchor="middle">{escape(note.lyric)}</text>'
+                            )
                 extension_start = x + (20 if not continuation else 4)
                 extension_end = (
                     left + ((segment_end - measure_start) / beats_per_measure) * measure_width - 8

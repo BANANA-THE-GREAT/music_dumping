@@ -60,6 +60,9 @@ export function displayQuantizedNotes(
     confidence: number;
     quantized_start: number;
     quantized_duration: number;
+    lyric?: string | null;
+    lyric_melisma?: boolean;
+    ornament?: "grace_before" | null;
   }>,
   bpm: number,
   keyMidi = 60,
@@ -67,14 +70,15 @@ export function displayQuantizedNotes(
   structure?: ScoreStructure,
 ): ScoreNote[] {
   const tempo = structure?.tempo_map ?? [{ time_ms: 0, bpm }];
-  return notes.map((note, id) =>
-    decorateNote(
+  return notes.map((note, id) => ({
+    ...decorateNote(
       {
         pitchMidi: note.pitch_midi,
         amplitude: note.confidence,
         startTimeSeconds: secondsAtBeat(note.quantized_start, tempo),
-        durationSeconds: secondsAtBeat(note.quantized_start + note.quantized_duration, tempo)
-          - secondsAtBeat(note.quantized_start, tempo),
+        durationSeconds:
+          secondsAtBeat(note.quantized_start + note.quantized_duration, tempo) -
+          secondsAtBeat(note.quantized_start, tempo),
       },
       id,
       note.quantized_start,
@@ -82,7 +86,10 @@ export function displayQuantizedNotes(
       structure ? 60 + atBeat(structure.key_map, note.quantized_start).tonic : keyMidi,
       structure ? atBeat(structure.key_map, note.quantized_start).mode : mode,
     ),
-  );
+    lyric: note.lyric ?? null,
+    lyricMelisma: Boolean(note.lyric_melisma),
+    ornament: note.ornament ?? null,
+  }));
 }
 
 export function cleanAndQuantize(

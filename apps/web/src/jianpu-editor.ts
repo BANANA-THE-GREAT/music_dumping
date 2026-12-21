@@ -12,6 +12,7 @@ interface EditorCallbacks {
   selectMany(ids: string[]): void;
   move(deltaBeat: number): void;
   moveError(deltaBeat: number): string | null;
+  toggleGrace(): void;
   canEdit(): boolean;
   grid(): number;
 }
@@ -46,7 +47,7 @@ export class JianpuEditor {
   private width = 0;
 
   constructor(private host: HTMLElement, private callbacks: EditorCallbacks) {
-    host.innerHTML = `<div class="jianpu-meta"></div><div class="jp-editor-toolbar"><button type="button" data-jp-all>全选</button><button type="button" data-jp-clear>取消选择</button><output data-jp-count>未选中音符</output></div><p class="jp-editor-help">拖动音符改拍位 · 空白处框选 · Ctrl/⌘ 多选 · Shift 连选 · Delete 删除 · ↑↓ 改音高</p><div class="jp-editor-viewport"><svg class="jp-editor-canvas" tabindex="0" role="group" aria-label="简谱编辑区"></svg></div><output class="jp-editor-hint" aria-live="polite"></output>`;
+    host.innerHTML = `<div class="jianpu-meta"></div><div class="jp-editor-toolbar"><button type="button" data-jp-all>全选</button><button type="button" data-jp-clear>取消选择</button><button type="button" data-jp-grace title="在正式音符和前倚音之间切换（快捷键 G）">切换倚音 (G)</button><output data-jp-count>未选中音符</output></div><p class="jp-editor-help">拖动改拍位 · 框选/多选 · ↑↓ 改音高 · G 切换倚音 · Delete 删除</p><div class="jp-editor-viewport"><svg class="jp-editor-canvas" tabindex="0" role="group" aria-label="简谱编辑区"></svg></div><output class="jp-editor-hint" aria-live="polite"></output>`;
     this.svg = host.querySelector("svg")!;
     this.caption = host.querySelector(".jianpu-meta")!;
     this.count = host.querySelector("[data-jp-count]")!;
@@ -58,6 +59,10 @@ export class JianpuEditor {
     });
     host.querySelector("[data-jp-clear]")!.addEventListener("click", () => {
       if (callbacks.canEdit()) callbacks.selectMany([]);
+      this.svg.focus({ preventScroll: true });
+    });
+    host.querySelector("[data-jp-grace]")!.addEventListener("click", () => {
+      if (callbacks.canEdit()) callbacks.toggleGrace();
       this.svg.focus({ preventScroll: true });
     });
     this.svg.addEventListener("pointerdown", (event) => this.down(event));
@@ -131,17 +136,37 @@ export class JianpuEditor {
           note = decorateNote(note, note.id, note.startBeat, note.durationBeats, 60 + key.tonic, key.mode);
         }
         const isContinuation = note ? glyph.start > note.startBeat + 1e-8 : false;
+        const graceMarkup = (glyph.graceNotes ?? []).map((graceIndex, position, allGraces) => {
+          let graceNote = this.notes[graceIndex];
+          if (this.structure) {
+            const key = atBeat(this.structure.key_map, glyph.start);
+            graceNote = decorateNote(graceNote, graceNote.id, graceNote.startBeat, graceNote.durationBeats, 60 + key.tonic, key.mode);
+          }
+          const graceLabel = formatJianpuDegree(graceNote.degree, graceNote.octave, graceNote.accidental, measureAccidentals, false);
+          const graceId = this.ids[graceIndex];
+          const gx = glyph.x + 12 - 13 - (allGraces.length - 1 - position) * 12;
+          const gy = glyph.y + 8;
+          const gOctave = graceNote.octave;
+          const slur = position === allGraces.length - 1
+            ? `<path class="jp-grace-slur" d="M ${gx + 2} ${gy + 6} Q ${gx + 7} ${gy + 11} ${glyph.x + 7} ${gy + 7}"/>`
+            : "";
+          return `<g class="jp-note jp-grace" data-note="${graceIndex}" data-note-id="${escape(graceId)}" data-ornament="grace_before" tabindex="0" role="button" aria-label="前倚音 ${graceIndex + 1}，第 ${measure.number} 小节，${graceLabel}"><rect class="jp-note-hit" x="${gx - 6}" y="${gy - 12}" width="13" height="20" rx="3"/><text class="jp-grace-digit" x="${gx}" y="${gy}">${graceLabel}</text><path class="jp-grace-stroke" d="M ${gx - 4} ${gy + 3} h 8 M ${gx - 4} ${gy + 5.5} h 8"/>${Array.from({ length: Math.abs(gOctave) }, (_, i) => `<circle class="jp-octave" cx="${gx}" cy="${gOctave > 0 ? gy - 12 - i * 3.5 : gy + 8 + i * 3.5}" r="1.1"/>`).join("")}${slur}</g>`;
+        }).join("");
         const label = note
           ? formatJianpuDegree(note.degree, note.octave, note.accidental, measureAccidentals, isContinuation)
           : "0";
         const cx = glyph.x + 12;
         const cy = glyph.y + 23;
         const id = glyph.index === null ? null : this.ids[glyph.index];
+        const lyricText = note && !isContinuation && note.lyric ? escape(note.lyric) : "";
+        const melismaMark = note && !isContinuation && !note.lyric && note.lyricMelisma ? "‿" : "";
+        const lowerDots = note && note.octave < 0 ? Math.abs(note.octave) : 0;
+        const lyricY = cy + 19 + glyph.underlines * 4 + lowerDots * 5;
         const attributes = id !== null
-          ? `data-note="${glyph.index}" data-note-id="${escape(id)}" tabindex="0" role="button" aria-label="音符 ${glyph.index! + 1}，第 ${measure.number} 小节，${label}"`
+          ? `data-note="${glyph.index}" data-note-id="${escape(id)}" tabindex="0" role="button" aria-label="音符 ${glyph.index! + 1}，第 ${measure.number} 小节，${label}${lyricText ? `，歌词 ${lyricText}` : ""}"`
           : `data-rest-start="${glyph.start}" data-rest-end="${glyph.start + glyph.duration}"`;
         const octave = note?.octave ?? 0;
-        return `<g class="jp-note${note ? "" : " rest"}" ${attributes}><rect class="jp-note-hit" x="${glyph.x}" y="${glyph.y - 5}" width="${glyph.width}" height="${glyph.height + 10}" rx="5"/><text class="jp-digit" x="${cx}" y="${cy}">${label}${"·".repeat(glyph.dots)}</text>${Array.from({ length: Math.abs(octave) }, (_, i) => `<circle class="jp-octave" cx="${cx}" cy="${octave > 0 ? cy - 29 - i * 5 : cy + 12 + glyph.underlines * 4 + i * 5}" r="1.6"/>`).join("")}${Array.from({ length: glyph.underlines }, (_, i) => `<path class="jp-stroke" d="M ${cx - 8} ${cy + 5 + i * 4} h 18"/>`).join("")}${Array.from({ length: glyph.extensions }, (_, i) => `<text class="jp-extension-text" x="${cx + (glyph.width - 12) * (i + 1) / (glyph.extensions + 1)}" y="${cy}">−</text>`).join("")}</g>`;
+        return `${graceMarkup}<g class="jp-note${note ? "" : " rest"}" ${attributes}><rect class="jp-note-hit" x="${glyph.x}" y="${glyph.y - 4}" width="${glyph.width}" height="${glyph.height + 8}" rx="4"/><text class="jp-digit" x="${cx}" y="${cy}">${label}${"·".repeat(glyph.dots)}</text>${Array.from({ length: Math.abs(octave) }, (_, i) => `<circle class="jp-octave" cx="${cx}" cy="${octave > 0 ? cy - 26 - i * 5 : cy + 11 + glyph.underlines * 4 + i * 5}" r="1.5"/>`).join("")}${Array.from({ length: glyph.underlines }, (_, i) => `<path class="jp-stroke" d="M ${cx - 7} ${cy + 5 + i * 3.8} h 15"/>`).join("")}${Array.from({ length: glyph.extensions }, (_, i) => `<text class="jp-extension-text" x="${cx + (glyph.width - 12) * (i + 1) / (glyph.extensions + 1)}" y="${cy}">−</text>`).join("")}${lyricText ? `<text class="jp-lyric" x="${cx}" y="${lyricY}">${lyricText}</text>` : melismaMark ? `<text class="jp-lyric-melisma" x="${cx}" y="${lyricY}">${melismaMark}</text>` : ""}</g>`;
       }).join("");
       const grid = Array.from({ length: Math.ceil(measure.duration / measure.beatUnit) }, (_, i) => {
         const x = xAtBeat(measure, measure.start + i * measure.beatUnit);

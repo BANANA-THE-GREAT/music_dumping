@@ -43,6 +43,23 @@ export interface ScoreProjectNote {
   quantized_start: number;
   quantized_duration: number;
   origin: "model" | "user";
+  lyric?: string | null;
+  lyric_melisma?: boolean;
+  ornament?: "grace_before" | null;
+}
+export interface LyricsSource {
+  raw_text: string;
+  format: "lrc" | "plain";
+  method: string;
+  matched_syllables: number;
+  total_syllables: number;
+  detected_grace_notes: number;
+}
+export interface LyricsAlignRequest {
+  expected_revision: number;
+  text: string;
+  detect_ornaments?: boolean;
+  clear_existing?: boolean;
 }
 export interface PitchBendPoint {
   offset_ms: number;
@@ -178,6 +195,7 @@ export interface ScoreProject {
   audio_alignment?: AudioAlignment;
   raw_notes?: ScoreProjectNote[] | null;
   transcription_evidence?: TranscriptionEvidence | null;
+  lyrics_source?: LyricsSource | null;
   pipeline: Array<{
     stage: string;
     version: string;

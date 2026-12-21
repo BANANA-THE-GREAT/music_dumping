@@ -24,6 +24,7 @@
 | RMVPE | 暂停，连续基频候选；未接入 | [原实现](https://github.com/Dream-High/RMVPE)、[部署实现](https://github.com/yxlllc/RMVPE) | 原实现 commit `a6db1cd7d26014aa739383367afd9bab57fc624c` 含 Apache-2.0 LICENSE，但未发布权重。部署实现 commit `0aabafba18289ca938a73af0b0297686abf4922d` 及 `230917` release 提供约 325 MiB 权重，却未提供明确代码 LICENSE 或权重授权；不得接入、再分发或把其结果宣传为已审核模型 |
 | torchcrepe / CREPE | 已接入可选本地 quality Worker，用于 10ms F0 证据和人工审阅建议；不进入默认自动修正 | [torchcrepe](https://github.com/maxrmorrison/torchcrepe)、[CREPE](https://github.com/marl/crepe) | 固定 torchcrepe `0.0.24` / commit `19e2ec3d494c0797a5ff2a11408ec5838fba6681`，仓库 MIT，并说明包内权重由原始 CREPE tiny/full 权重转换。源码归档 SHA-256 `4c4651da5c071f81d7825ed58edc32b42f74e794152ff45d9b08432e882e8f91`；full 权重 SHA-256 `133225604dedd2e4005f8bbd1bd0a2ec073ba8b7a6cd31ff6d5edbbfa3539986`。权重只进入本地 quality 镜像，不提交 Git 或公共 Release；公开容器前仍需保留 MIT notice 并复核原始 CREPE 训练数据说明 |
 | DDSP | 可选后续研究，重合成校验 | [代码](https://github.com/magenta/ddsp) | 尚未集成；若使用具体预训练音色模型，须额外核查权重和数据授权 |
+| SOFA | 候选：中文歌声强制对齐（字级时间轴），尚未接入 | [代码](https://github.com/qiuqiao/SOFA) | 代码 MIT；社区中文歌声 checkpoint 通常为 CC BY-NC-SA，具体版本、权重来源与 SHA-256 待核实，接入前须单独审查并只读挂载 |
 
 ## 评测数据集
 

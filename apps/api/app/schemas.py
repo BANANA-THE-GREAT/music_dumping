@@ -135,6 +135,18 @@ class ScoreNote(BaseModel):
     quantized_start: float = Field(ge=0)
     quantized_duration: float = Field(gt=0)
     origin: Literal["model", "user"]
+    lyric: str | None = None
+    lyric_melisma: bool = False
+    ornament: Literal["grace_before"] | None = None
+
+
+class LyricsSource(BaseModel):
+    raw_text: str = ""
+    format: Literal["lrc", "plain"] = "plain"
+    method: str = "manual"
+    matched_syllables: int = Field(default=0, ge=0)
+    total_syllables: int = Field(default=0, ge=0)
+    detected_grace_notes: int = Field(default=0, ge=0)
 
 
 class PitchBendPoint(BaseModel):
@@ -254,6 +266,7 @@ class ScoreProject(BaseModel):
     audio_alignment: AudioAlignment = Field(default_factory=AudioAlignment)
     raw_notes: list[ScoreNote] | None = None
     transcription_evidence: TranscriptionEvidence | None = None
+    lyrics_source: LyricsSource | None = None
     pipeline: list[PipelineStep]
     revision: int = Field(ge=1)
 
@@ -382,6 +395,13 @@ class RequantizeRequest(StructurePatch):
         if abs(closest - value) > 1e-6:
             raise ValueError("grid must be a supported straight or triplet value")
         return closest
+
+
+class LyricsAlignRequest(BaseModel):
+    expected_revision: int = Field(ge=1)
+    text: str = Field(default="", max_length=100_000)
+    detect_ornaments: bool = True
+    clear_existing: bool = False
 
 
 class ErrorResponse(BaseModel):

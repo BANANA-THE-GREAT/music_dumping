@@ -250,7 +250,10 @@ $("#project-list").addEventListener("click", (event) => {
   select.value = button.dataset.scoreId ?? "";
   select.dispatchEvent(new Event("change", { bubbles: true }));
 });
-$(".analysis-panel").insertAdjacentHTML("afterend", '<section id="structure-editor"></section>');
+$(".analysis-panel").insertAdjacentHTML(
+  "afterend",
+  '<section id="structure-editor"></section><details id="lyrics-panel" class="lyrics-panel"><summary>歌词与倚音（简谱专用）</summary><textarea id="lyrics-text" placeholder="粘贴纯歌词或 LRC 时间轴（例如 [00:11.20]谁说不堪人间），留空也可单独识别前倚音"></textarea><div class="lyrics-actions"><input id="lyrics-file" type="file" accept=".lrc,.txt,text/plain" hidden><button id="import-lyrics" type="button">导入 LRC / TXT</button><label><input id="lyrics-detect-ornaments" type="checkbox" checked> 自动识别前倚音</label><button id="apply-lyrics" type="button" disabled>自动对齐配词</button><button id="clear-lyrics" type="button" disabled>清空歌词</button><output id="lyrics-status"></output></div></details>',
+);
 const structureEditor = new StructureEditor($("#structure-editor"), {
   selectedBeat: () => selectedNoteIndex === null ? null : scoreHistory?.value[selectedNoteIndex]?.quantized_start ?? null,
   save: saveStructure,
@@ -273,9 +276,14 @@ const jianpuEditor = new JianpuEditor($("#jianpu"), {
   move: (delta) => void moveSelected(delta),
   moveError: (delta) => scoreHistory
     ? timingEditError(moveSelection(scoreHistory.value, noteSelection.ids, delta)) : null,
+  toggleGrace: () => void toggleGraceSelected(),
   canEdit: () => !editSaving && !transcriptionBusy,
   grid: scoreEditStep,
 });
+$(".jp-editor-toolbar").insertAdjacentHTML(
+  "beforeend",
+  '<label class="note-lyric-edit">选中字 <input id="note-lyric-input" type="text" maxlength="12" placeholder="改字" disabled></label>',
+);
 const scoreViewHeader = document.createElement("div");
 scoreViewHeader.className = "score-view-header";
 const scoreViewTabs = $(".tabs");
@@ -587,6 +595,7 @@ function applyApiProject(project: ApiScoreProject) {
     },
   };
   syncQuantization(project);
+  syncLyricsPanel(project);
   renderTempoMap();
   structureEditor.render(currentStructure().meter_map, currentStructure().key_map);
   $<HTMLInputElement>("#audio-offset").value = String(project.audio_alignment?.offset_ms ?? 0);
@@ -1830,8 +1839,14 @@ function refreshSelection() {
   structureEditor.setBusy(editSaving || transcriptionBusy);
   $("#tempo-map-list").querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button")
     .forEach((input) => input.disabled = editSaving || transcriptionBusy || input.matches('[data-tempo-time="0"]'));
-  for (const selector of ["#add-tempo-point", "#apply-tempo-map", "#apply-quantization"])
-    $<HTMLButtonElement>(selector).disabled = editSaving || transcriptionBusy;
+  for (const selector of ["#add-tempo-point", "#apply-tempo-map", "#apply-quantization", "#apply-lyrics", "#clear-lyrics"])
+    $<HTMLButtonElement>(selector).disabled = editSaving || transcriptionBusy || !serverProject;
+  const lyricInput = $<HTMLInputElement>("#note-lyric-input");
+  const activeEditable = selectedNoteIndex !== null ? scoreHistory?.value[selectedNoteIndex] : undefined;
+  lyricInput.disabled = !activeEditable || editSaving || transcriptionBusy || activeEditable.ornament === "grace_before";
+  if (document.activeElement !== lyricInput) {
+    lyricInput.value = activeEditable?.lyric ?? "";
+  }
   document
     .querySelectorAll<HTMLElement | SVGElement>("[data-note]")
     .forEach((el) => {
@@ -2127,6 +2142,11 @@ document.addEventListener("keydown", (event) => {
     deleteSelected();
     return;
   }
+  if (scoreFocused && !modifier && event.key.toLowerCase() === "g" && noteSelection.ids.size) {
+    event.preventDefault();
+    void toggleGraceSelected();
+    return;
+  }
   if (
     ["Enter", " "].includes(event.key) &&
     (event.target as Element).closest("[data-note]")
@@ -2168,6 +2188,110 @@ function deleteSelected() {
   if (!noteSelection.ids.size) return;
   void commitEdit({ type: "batch", commands: [...noteSelection.ids].map((noteId) => ({ type: "delete", noteId })) }, "删除音符");
 }
+function toggleGraceSelected() {
+  if (!scoreHistory || !noteSelection.ids.size) return;
+  const selectedNotes = scoreHistory.value.filter((note) => noteSelection.ids.has(note.id));
+  if (!selectedNotes.length) return;
+  const targetOrnament = selectedNotes.every((note) => note.ornament === "grace_before")
+    ? null
+    : ("grace_before" as const);
+  void commitEdit(
+    {
+      type: "batch",
+      commands: selectedNotes.map((note) => ({
+        type: "set_ornament" as const,
+        noteId: note.id,
+        ornament: targetOrnament,
+      })),
+    },
+    targetOrnament ? "设为前倚音" : "还原为正式音符",
+  );
+}
+function syncLyricsPanel(project: ApiScoreProject | null) {
+  const source = project?.lyrics_source;
+  const textarea = $<HTMLTextAreaElement>("#lyrics-text");
+  if (document.activeElement !== textarea) {
+    textarea.value = source?.raw_text ?? "";
+  }
+  const output = $("#lyrics-status");
+  if (!source) {
+    output.textContent = "";
+    return;
+  }
+  const parts: string[] = [];
+  if (source.total_syllables > 0) {
+    parts.push(`已对齐 ${source.matched_syllables}/${source.total_syllables} 字（${source.format === "lrc" ? "LRC 时间轴" : "纯文本"}）`);
+  }
+  if (source.detected_grace_notes > 0) {
+    parts.push(`识别 ${source.detected_grace_notes} 个前倚音`);
+  }
+  output.textContent = parts.join(" · ");
+}
+$("#import-lyrics").addEventListener("click", () => $<HTMLInputElement>("#lyrics-file").click());
+$<HTMLInputElement>("#lyrics-file").addEventListener("change", async (event) => {
+  const file = (event.target as HTMLInputElement).files?.[0];
+  if (!file) return;
+  $<HTMLTextAreaElement>("#lyrics-text").value = await file.text();
+  (event.target as HTMLInputElement).value = "";
+  status(`已载入歌词文件 ${file.name}，点击“自动对齐配词”应用`);
+});
+$("#apply-lyrics").addEventListener("click", async () => {
+  if (!serverProject || editSaving || transcriptionBusy) return;
+  const text = $<HTMLTextAreaElement>("#lyrics-text").value;
+  const detectOrnaments = $<HTMLInputElement>("#lyrics-detect-ornaments").checked;
+  editSaving = true;
+  refreshSelection();
+  try {
+    serverProject = await api.alignLyrics(serverProject.project_id, {
+      expected_revision: serverProject.revision,
+      text,
+      detect_ornaments: detectOrnaments,
+    });
+    applyApiProject(serverProject);
+    await render();
+    status($("#lyrics-status").textContent || "已完成歌词对齐");
+  } catch (error) {
+    if (!(await recoverRevisionConflict(error))) {
+      status(`歌词对齐失败：${error instanceof Error ? error.message : "未知错误"}`);
+    }
+  } finally {
+    editSaving = false;
+    refreshSelection();
+  }
+});
+$("#clear-lyrics").addEventListener("click", async () => {
+  if (!serverProject || editSaving || transcriptionBusy) return;
+  editSaving = true;
+  refreshSelection();
+  try {
+    serverProject = await api.alignLyrics(serverProject.project_id, {
+      expected_revision: serverProject.revision,
+      text: "",
+      detect_ornaments: false,
+      clear_existing: true,
+    });
+    applyApiProject(serverProject);
+    await render();
+    status("已清空歌词与倚音标记");
+  } catch (error) {
+    if (!(await recoverRevisionConflict(error))) {
+      status(`清空歌词失败：${error instanceof Error ? error.message : "未知错误"}`);
+    }
+  } finally {
+    editSaving = false;
+    refreshSelection();
+  }
+});
+$<HTMLInputElement>("#note-lyric-input").addEventListener("change", () => {
+  const activeEditable = selectedEditableNote();
+  if (!activeEditable) return;
+  const nextLyric = $<HTMLInputElement>("#note-lyric-input").value.trim() || null;
+  if (nextLyric === (activeEditable.lyric ?? null)) return;
+  void commitEdit(
+    { type: "set_lyric", noteId: activeEditable.id, lyric: nextLyric, lyricMelisma: false },
+    nextLyric ? `修改歌词为“${nextLyric}”` : "清空该音符歌词",
+  );
+});
 $("#delete-note").addEventListener("click", deleteSelected);
 $("#shorter").addEventListener("click", () => resizeSelected(-scoreEditStep()));
 $("#longer").addEventListener("click", () => resizeSelected(scoreEditStep()));

@@ -13,6 +13,7 @@ from app.config import Settings, get_settings
 from app.database import SessionLocal, get_session
 from app.exporters import project_to_midi, project_to_musicxml
 from app.job_runner import dispatch_job
+from app.lyrics import align_project_lyrics
 from app.models import JobRecord, ProjectRecord, UploadRecord
 from app.project_service import (
     boundary_quantized_duration,
@@ -35,6 +36,7 @@ from app.schemas import (
     JobResponse,
     JobStage,
     JobStatus,
+    LyricsAlignRequest,
     MelodyRequest,
     PipelineStep,
     ProjectBulkDeleteRequest,
@@ -1059,6 +1061,20 @@ def refine_project_melody(
                 "output_notes": len(project.notes),
             },
         )
+    )
+    return _save_project(record, project, session)
+
+
+@router.post("/projects/{project_id}/lyrics", response_model=ScoreProject)
+def align_lyrics(
+    project_id: str, request: LyricsAlignRequest, session: SessionDep
+) -> ScoreProject:
+    record, project = _editable_project(project_id, request.expected_revision, session)
+    align_project_lyrics(
+        project,
+        request.text,
+        detect_ornaments=request.detect_ornaments,
+        clear_existing=request.clear_existing,
     )
     return _save_project(record, project, session)
 

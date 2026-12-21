@@ -4,6 +4,7 @@ import type {
   AudioAlignmentRequest,
   F0Frame,
   JobResponse,
+  LyricsAlignRequest,
   MelodyOptions,
   ProjectSummary,
   ProjectCatalogSummary,
@@ -230,6 +231,13 @@ export class VocalScoreApi {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ expected_revision: expectedRevision, ...options }),
+    });
+  }
+  alignLyrics(id: string, request: LyricsAlignRequest): Promise<ScoreProject> {
+    return this.request(`/v1/projects/${id}/lyrics`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(request),
     });
   }
   cancelJob(id: string): Promise<JobResponse> {

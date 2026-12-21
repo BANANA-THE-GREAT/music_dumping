@@ -20,7 +20,7 @@ describe("jianpu sustained-note curves", () => {
     expect(ties[0].toNextLine).toBe(false);
   });
   it("continues at both edges of each wrapped line without drawing diagonal page-spanning curves", () => {
-    const notes = [{ ...base, startBeat: 3, durationBeats: 7 }];
+    const notes = [{ ...base, startBeat: 3, durationBeats: 15 }];
     const layout = layoutJianpu(notes, 300, 4);
     const ties = layoutJianpuTies(layout, notes);
     expect(ties).toHaveLength(3);

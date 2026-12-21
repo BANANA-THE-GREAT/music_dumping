@@ -1,0 +1,395 @@
+"""Lyrics parsing (LRC / plain text), monotonic DP note alignment, and grace-note detection."""
+
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass
+
+from app.schemas import LyricsSource, PipelineStep, ScoreNote, ScoreProject
+
+_LRC_TIME_RE = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
+_LRC_OFFSET_RE = re.compile(r"^\[offset:([+-]?\d+)\]$", re.IGNORECASE)
+_LRC_META_RE = re.compile(r"^\[(ti|ar|al|by|re|ve|length|tool):.*\]$", re.IGNORECASE)
+_CREDIT_PREFIX_RE = re.compile(
+    r"^(作词|作曲|编曲|词|曲|演唱|原唱|翻唱|歌手|制作人|混音|母带|和声|策划|监制|调教|PV|曲绘|题字|统筹|出品|鸣谢)\s*[:：\-/]"
+)
+_SYLLABLE_RE = re.compile(r"[\u4e00-\u9fff]|[A-Za-z][A-Za-z']*")
+
+
+@dataclass(frozen=True)
+class TimedLyricLine:
+    time_ms: int | None
+    text: str
+    syllables: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ParsedLyrics:
+    fmt: str  # "lrc" | "plain"
+    lines: tuple[TimedLyricLine, ...]
+
+    @property
+    def total_syllables(self) -> int:
+        return sum(len(line.syllables) for line in self.lines)
+
+
+def tokenize_syllables(text: str) -> tuple[str, ...]:
+    """Split Chinese characters (1 per syllable) and Latin words."""
+    return tuple(_SYLLABLE_RE.findall(text))
+
+
+def _is_credit_line(text: str) -> bool:
+    stripped = text.strip()
+    if not stripped:
+        return True
+    return bool(_CREDIT_PREFIX_RE.match(stripped))
+
+
+def parse_lyrics(raw_text: str) -> ParsedLyrics:
+    """Parse LRC (with [mm:ss.xx] tags) or plain lyrics into clean syllable lines."""
+    offset_ms = 0
+    timed_entries: list[tuple[int, str]] = []
+    plain_entries: list[str] = []
+
+    for raw_line in raw_text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        offset_match = _LRC_OFFSET_RE.match(line)
+        if offset_match:
+            offset_ms = int(offset_match.group(1))
+            continue
+        if _LRC_META_RE.match(line):
+            continue
+        timestamps = list(_LRC_TIME_RE.finditer(line))
+        if timestamps:
+            lyric_text = _LRC_TIME_RE.sub("", line).strip()
+            if _is_credit_line(lyric_text):
+                continue
+            for match in timestamps:
+                minutes = int(match.group(1))
+                seconds = int(match.group(2))
+                frac = match.group(3) or "0"
+                millis = int(frac.ljust(3, "0")[:3])
+                time_ms = max(0, (minutes * 60 + seconds) * 1000 + millis - offset_ms)
+                timed_entries.append((time_ms, lyric_text))
+        else:
+            if not _is_credit_line(line):
+                plain_entries.append(line)
+
+    if timed_entries:
+        timed_entries.sort(key=lambda item: item[0])
+        lines = tuple(
+            TimedLyricLine(time_ms=t, text=txt, syllables=syllables)
+            for t, txt in timed_entries
+            if (syllables := tokenize_syllables(txt))
+        )
+        return ParsedLyrics(fmt="lrc", lines=lines)
+
+    lines = tuple(
+        TimedLyricLine(time_ms=None, text=txt, syllables=syllables)
+        for txt in plain_entries
+        if (syllables := tokenize_syllables(txt))
+    )
+    return ParsedLyrics(fmt="plain", lines=lines)
+
+
+def _is_grace_candidate(
+    notes: list[ScoreNote],
+    index: int,
+    *,
+    strict_audio_only: bool = False,
+) -> bool:
+    """Detect whether notes[index] behaves like a leading grace note into notes[index + 1]."""
+    if index < 0 or index + 1 >= len(notes):
+        return False
+    cur = notes[index]
+    nxt = notes[index + 1]
+    cur_dur = max(1, cur.source_end_ms - cur.source_start_ms)
+    nxt_dur = max(1, nxt.source_end_ms - nxt.source_start_ms)
+    gap_ms = nxt.source_start_ms - cur.source_end_ms
+    interval = abs(nxt.pitch_midi - cur.pitch_midi)
+
+    max_dur = 125 if strict_audio_only else 155
+    min_next_dur = 200 if strict_audio_only else 140
+    max_gap = 25 if strict_audio_only else 45
+    max_interval = 2 if strict_audio_only else 3
+
+    return (
+        cur_dur <= max_dur
+        and nxt_dur >= min_next_dur
+        and cur_dur <= nxt_dur * 0.72
+        and -30 <= gap_ms <= max_gap
+        and 1 <= interval <= max_interval
+    )
+
+
+def _syllable_head_score(notes: list[ScoreNote], index: int) -> float:
+    note = notes[index]
+    dur_ms = max(1, note.source_end_ms - note.source_start_ms)
+    score = 0.9 * min(1.5, math.log1p(dur_ms / 140.0))
+
+    if index == 0:
+        score += 0.9
+    else:
+        prev = notes[index - 1]
+        gap_ms = note.source_start_ms - prev.source_end_ms
+        if gap_ms >= 80:
+            score += 0.85
+        elif gap_ms >= 30:
+            score += 0.35
+        if note.pitch_midi != prev.pitch_midi:
+            score += 0.15
+
+    beat_mod = note.quantized_start % 1.0
+    if beat_mod < 0.05 or beat_mod > 0.95:
+        score += 0.35
+    elif abs(beat_mod - 0.5) < 0.05:
+        score += 0.18
+
+    if _is_grace_candidate(notes, index, strict_audio_only=False):
+        score -= 1.45
+
+    return score
+
+
+def _align_segment_dp(
+    segment: list[ScoreNote],
+    syllables: tuple[str, ...],
+    *,
+    detect_ornaments: bool,
+) -> tuple[int, int]:
+    """Align syllables onto a chronological slice of ScoreNotes in-place.
+
+    Returns (matched_syllables, detected_grace_notes).
+    """
+    n = len(segment)
+    m = len(syllables)
+    if n == 0 or m == 0:
+        return 0, 0
+
+    if n < m:
+        # Fewer notes than syllables: assign sequentially so lyrics stay readable.
+        for idx in range(n):
+            segment[idx].lyric = syllables[idx]
+            segment[idx].lyric_melisma = False
+            segment[idx].ornament = None
+        return n, 0
+
+    # n >= m: monotonic DP selecting m syllable heads maximizing prominence + even pacing.
+    head_scores = [_syllable_head_score(segment, i) for i in range(n)]
+    neg_inf = float("-inf")
+    dp = [[neg_inf] * n for _ in range(m)]
+    parent = [[-1] * n for _ in range(m)]
+
+    for i in range(n - m + 1):
+        pos_pen = 0.45 * abs((i / max(1, n)) - 0.0)
+        dp[0][i] = head_scores[i] - pos_pen
+
+    for j in range(1, m):
+        target_frac = j / max(1, m)
+        best_prev_val = neg_inf
+        best_prev_idx = -1
+        for i in range(j, n - (m - 1 - j)):
+            prev_i = i - 1
+            if dp[j - 1][prev_i] > best_prev_val:
+                best_prev_val = dp[j - 1][prev_i]
+                best_prev_idx = prev_i
+            if best_prev_idx >= 0:
+                pos_pen = 0.45 * abs((i / max(1, n)) - target_frac)
+                dp[j][i] = best_prev_val + head_scores[i] - pos_pen
+                parent[j][i] = best_prev_idx
+
+    last_idx = max(range(m - 1, n), key=lambda i: dp[m - 1][i])
+    heads: list[int] = []
+    cur_i = last_idx
+    for j in range(m - 1, -1, -1):
+        heads.append(cur_i)
+        cur_i = parent[j][cur_i]
+    heads.reverse()
+    head_set = set(heads)
+
+    for j, note_idx in enumerate(heads):
+        segment[note_idx].lyric = syllables[j]
+        segment[note_idx].lyric_melisma = False
+        segment[note_idx].ornament = None
+
+    first_head = heads[0]
+    grace_count = 0
+    for i in range(n):
+        if i in head_set:
+            continue
+        if (
+            detect_ornaments
+            and _is_grace_candidate(segment, i, strict_audio_only=False)
+            and (i + 1) in head_set
+        ):
+            segment[i].lyric = None
+            segment[i].lyric_melisma = False
+            segment[i].ornament = "grace_before"
+            grace_count += 1
+        elif i > first_head:
+            segment[i].lyric = None
+            segment[i].lyric_melisma = True
+            segment[i].ornament = None
+        else:
+            # Unassigned note before the first syllable head (pickup scoop).
+            if detect_ornaments and _is_grace_candidate(segment, i, strict_audio_only=False):
+                segment[i].lyric = None
+                segment[i].lyric_melisma = False
+                segment[i].ornament = "grace_before"
+                grace_count += 1
+            else:
+                segment[i].lyric = None
+                segment[i].lyric_melisma = False
+                segment[i].ornament = None
+
+    return m, grace_count
+
+
+def _partition_plain_phrases(notes: list[ScoreNote], line_count: int) -> list[list[ScoreNote]]:
+    """Split notes into up to line_count phrases using the largest inter-note silence gaps."""
+    if not notes or line_count <= 1:
+        return [notes] if notes else []
+    gaps = [
+        (notes[i + 1].source_start_ms - notes[i].source_end_ms, i + 1)
+        for i in range(len(notes) - 1)
+    ]
+    significant = [item for item in gaps if item[0] >= 350]
+    if len(significant) < line_count - 1:
+        return [notes]
+    significant.sort(key=lambda item: item[0], reverse=True)
+    cut_points = sorted(idx for _, idx in significant[: line_count - 1])
+    phrases: list[list[ScoreNote]] = []
+    start = 0
+    for cut in cut_points:
+        phrases.append(notes[start:cut])
+        start = cut
+    phrases.append(notes[start:])
+    return phrases
+
+
+def align_project_lyrics(
+    project: ScoreProject,
+    raw_text: str,
+    *,
+    detect_ornaments: bool = True,
+    clear_existing: bool = False,
+) -> ScoreProject:
+    """Parse LRC or plain lyrics, align syllables to notes, and optionally flag grace notes."""
+    ordered = sorted(
+        project.notes, key=lambda note: (note.quantized_start, note.source_start_ms, note.id)
+    )
+    for note in ordered:
+        note.lyric = None
+        note.lyric_melisma = False
+        note.ornament = None
+
+    if clear_existing or (not raw_text.strip() and not detect_ornaments):
+        project.lyrics_source = None
+        project.pipeline.append(
+            PipelineStep(
+                stage="lyrics_alignment",
+                version="1",
+                parameters={"action": "clear"},
+            )
+        )
+        return project
+
+    if not raw_text.strip():
+        # Pure-audio conservative grace-note detection without lyrics.
+        grace_count = 0
+        for idx in range(len(ordered) - 1):
+            if _is_grace_candidate(ordered, idx, strict_audio_only=True) and (
+                ordered[idx + 1].ornament is None
+            ):
+                ordered[idx].ornament = "grace_before"
+                grace_count += 1
+        project.lyrics_source = LyricsSource(
+            raw_text="",
+            format="plain",
+            method="audio_ornament_only",
+            matched_syllables=0,
+            total_syllables=0,
+            detected_grace_notes=grace_count,
+        )
+        project.pipeline.append(
+            PipelineStep(
+                stage="lyrics_alignment",
+                version="1",
+                parameters={"method": "audio_ornament_only", "detected_grace_notes": grace_count},
+            )
+        )
+        return project
+
+    parsed = parse_lyrics(raw_text)
+    matched = 0
+    grace_count = 0
+
+    if parsed.fmt == "lrc" and parsed.lines and ordered:
+        # Assign each note to its timed LRC line window (with 200ms early-tag tolerance).
+        margin_ms = 200
+        buckets: list[list[ScoreNote]] = [[] for _ in parsed.lines]
+        times = [line.time_ms or 0 for line in parsed.lines]
+        for note in ordered:
+            t = note.source_start_ms
+            if t < times[0] - 1_500:
+                continue
+            line_idx = 0
+            for idx, start_ms in enumerate(times):
+                if t >= start_ms - margin_ms:
+                    line_idx = idx
+                else:
+                    break
+            buckets[line_idx].append(note)
+
+        for bucket, line in zip(buckets, parsed.lines, strict=True):
+            seg_matched, seg_grace = _align_segment_dp(
+                bucket, line.syllables, detect_ornaments=detect_ornaments
+            )
+            matched += seg_matched
+            grace_count += seg_grace
+        method = "lrc_dp"
+    elif parsed.lines and ordered:
+        phrases = _partition_plain_phrases(ordered, len(parsed.lines))
+        if len(phrases) == len(parsed.lines):
+            for phrase, line in zip(phrases, parsed.lines, strict=True):
+                seg_matched, seg_grace = _align_segment_dp(
+                    phrase, line.syllables, detect_ornaments=detect_ornaments
+                )
+                matched += seg_matched
+                grace_count += seg_grace
+            method = "plain_phrase_dp"
+        else:
+            all_syllables = tuple(s for line in parsed.lines for s in line.syllables)
+            matched, grace_count = _align_segment_dp(
+                ordered, all_syllables, detect_ornaments=detect_ornaments
+            )
+            method = "plain_global_dp"
+    else:
+        method = "empty"
+
+    project.lyrics_source = LyricsSource(
+        raw_text=raw_text,
+        format="lrc" if parsed.fmt == "lrc" else "plain",
+        method=method,
+        matched_syllables=matched,
+        total_syllables=parsed.total_syllables,
+        detected_grace_notes=grace_count,
+    )
+    project.pipeline.append(
+        PipelineStep(
+            stage="lyrics_alignment",
+            version="1",
+            parameters={
+                "format": parsed.fmt,
+                "method": method,
+                "matched_syllables": matched,
+                "total_syllables": parsed.total_syllables,
+                "detected_grace_notes": grace_count,
+                "detect_ornaments": detect_ornaments,
+            },
+        )
+    )
+    return project
