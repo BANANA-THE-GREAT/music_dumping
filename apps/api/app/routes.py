@@ -1098,6 +1098,7 @@ def align_lyrics(
         project,
         request.text,
         detect_ornaments=request.detect_ornaments,
+        adjust_notes=request.adjust_notes,
         clear_existing=request.clear_existing,
         asr_alignment=asr_alignment,
     )

@@ -422,6 +422,44 @@ def _extract_asr_timed_syllables(asr_alignment: dict[str, object]) -> list[Timed
     return []
 
 
+def _partition_quantized_duration(
+    total_dur: float, weights: list[int], grid: float
+) -> list[float]:
+    """Partition total_dur into len(weights) positive durations summing exactly to total_dur."""
+    k = len(weights)
+    if k <= 1:
+        return [total_dur]
+    total_w = max(1, sum(weights))
+    # Prefer the project grid (e.g. 0.25) when possible, falling back to 0.125 (32nd note).
+    if total_dur >= k * grid - 1e-8:
+        step = grid
+    elif total_dur >= k * 0.125 - 1e-8:
+        step = 0.125
+    else:
+        step = total_dur / k
+    if step <= 0:
+        return [total_dur / k] * k
+
+    raw_durs = [max(step, round((total_dur * w / total_w) / step) * step) for w in weights]
+    diff = round(total_dur - sum(raw_durs), 8)
+    while abs(diff) >= step / 2:
+        if diff > 0:
+            idx = max(range(k), key=lambda i: weights[i])
+            raw_durs[idx] = round(raw_durs[idx] + step, 8)
+            diff = round(diff - step, 8)
+        else:
+            shrinkable = [i for i in range(k) if raw_durs[i] - step >= step - 1e-8]
+            if not shrinkable:
+                break
+            idx = max(shrinkable, key=lambda i: raw_durs[i])
+            raw_durs[idx] = round(raw_durs[idx] - step, 8)
+            diff = round(diff + step, 8)
+    residual = round(total_dur - sum(raw_durs), 8)
+    if abs(residual) > 1e-8 and raw_durs[-1] + residual > 1e-6:
+        raw_durs[-1] = round(raw_durs[-1] + residual, 8)
+    return raw_durs
+
+
 def _restore_merged_raw_notes_for_asr(
     project: ScoreProject,
     syllables: list[TimedSyllable],
@@ -451,33 +489,6 @@ def _restore_merged_raw_notes_for_asr(
 
     existing_ids = {note.id for note in project.notes}
     grid = max(0.125, min(0.25, project.quantization.grid or 0.25))
-
-    def _split_durations(total_dur: float, part_ms: list[int]) -> list[float]:
-        k = len(part_ms)
-        total_ms = max(1, sum(part_ms))
-        step = grid if total_dur >= k * grid else total_dur / k
-        if step <= 0:
-            return [total_dur / k] * k
-        raw_durs = [max(step, round((total_dur * ms / total_ms) / step) * step) for ms in part_ms]
-        # Adjust last/largest entry so the sum matches total_dur exactly (zero overlap).
-        diff = round(total_dur - sum(raw_durs), 8)
-        while abs(diff) >= step / 2:
-            if diff > 0:
-                idx = max(range(k), key=lambda i: part_ms[i])
-                raw_durs[idx] = round(raw_durs[idx] + step, 8)
-                diff = round(diff - step, 8)
-            else:
-                shrinkable = [i for i in range(k) if raw_durs[i] - step >= step - 1e-8]
-                if not shrinkable:
-                    break
-                idx = max(shrinkable, key=lambda i: raw_durs[i])
-                raw_durs[idx] = round(raw_durs[idx] - step, 8)
-                diff = round(diff + step, 8)
-        # Final exact residual on the last note.
-        residual = round(total_dur - sum(raw_durs), 8)
-        if abs(residual) > 1e-8 and raw_durs[-1] + residual > 1e-6:
-            raw_durs[-1] = round(raw_durs[-1] + residual, 8)
-        return raw_durs
 
     ordered = sorted(
         project.notes, key=lambda note: (note.quantized_start, note.source_start_ms, note.id)
@@ -529,7 +540,7 @@ def _restore_merged_raw_notes_for_asr(
             continue
 
         part_ms = [max(1, p.source_end_ms - p.source_start_ms) for p in parts]
-        part_durs = _split_durations(note.quantized_duration, part_ms)
+        part_durs = _partition_quantized_duration(note.quantized_duration, part_ms, grid)
         beat_cursor = note.quantized_start
         replacement_perf: list[PerformanceNote] = []
 
@@ -583,12 +594,12 @@ def _align_timed_syllables_dp(
     syllables: list[TimedSyllable],
     *,
     detect_ornaments: bool,
-) -> tuple[int, int]:
+) -> tuple[int, int, dict[str, list[TimedSyllable]]]:
     """Globally align acoustically timestamped syllables to ScoreNotes without cumulative drift."""
     n = len(notes)
     m = len(syllables)
     if n == 0 or m == 0:
-        return 0, 0
+        return 0, 0, {}
 
     head_scores = [_syllable_head_score(notes, i) for i in range(n)]
     prev_gaps = [
@@ -767,13 +778,16 @@ def _align_timed_syllables_dp(
 
     matched_note_indices: set[int] = set()
     assigned_syllables = 0
+    note_to_timed: dict[str, list[TimedSyllable]] = {}
     for note_idx, syl_indices in note_syls.items():
         syl_indices.sort()
-        notes[note_idx].lyric = _join_syllable_texts([syllables[k].text for k in syl_indices])
+        items = [syllables[k] for k in syl_indices]
+        notes[note_idx].lyric = _join_syllable_texts([item.text for item in items])
         notes[note_idx].lyric_melisma = False
         notes[note_idx].ornament = None
         matched_note_indices.add(note_idx)
         assigned_syllables += len(syl_indices)
+        note_to_timed[notes[note_idx].id] = items
 
     first_matched = min(matched_note_indices) if matched_note_indices else n
     grace_count = 0
@@ -795,7 +809,175 @@ def _align_timed_syllables_dp(
                 notes[idx].lyric = None
                 notes[idx].lyric_melisma = True
                 notes[idx].ornament = None
-    return assigned_syllables, grace_count
+    return assigned_syllables, grace_count, note_to_timed
+
+
+def _split_multi_syllable_notes(
+    project: ScoreProject,
+    asr_note_syllables: dict[str, list[TimedSyllable]] | None = None,
+) -> int:
+    """Split unedited model notes that carry 2+ syllables into 1-syllable-per-note entries."""
+    if not project.notes:
+        return 0
+    ordered = sorted(
+        project.notes, key=lambda note: (note.quantized_start, note.source_start_ms, note.id)
+    )
+    existing_ids = {note.id for note in ordered}
+    grid = max(0.125, min(0.25, project.quantization.grid or 0.25))
+    new_notes: list[ScoreNote] = []
+    perf_replacements: dict[str, list[PerformanceNote]] = {}
+    added_count = 0
+
+    for note in ordered:
+        if note.origin != "model" or not note.lyric:
+            new_notes.append(note)
+            continue
+        asr_items = (asr_note_syllables or {}).get(note.id)
+        syl_texts = (
+            [item.text for item in asr_items]
+            if asr_items and len(asr_items) >= 2
+            else list(tokenize_syllables(note.lyric))
+        )
+        k = len(syl_texts)
+        if k < 2 or note.quantized_duration < 0.125 * k - 1e-6:
+            new_notes.append(note)
+            continue
+
+        weights = (
+            [max(40, item.end_ms - item.start_ms) for item in asr_items]
+            if asr_items and len(asr_items) == k
+            else [1] * k
+        )
+        part_durs = _partition_quantized_duration(note.quantized_duration, weights, grid)
+        total_w = max(1, sum(weights))
+        total_ms = max(k, note.source_end_ms - note.source_start_ms)
+
+        beat_cursor = note.quantized_start
+        ms_cursor = note.source_start_ms
+        replacement_perf: list[PerformanceNote] = []
+
+        for idx, (text, dur, w) in enumerate(zip(syl_texts, part_durs, weights, strict=True)):
+            if idx == k - 1:
+                part_end_ms = max(ms_cursor + 1, note.source_end_ms)
+            else:
+                part_end_ms = max(ms_cursor + 1, ms_cursor + round(total_ms * w / total_w))
+            if idx == 0:
+                candidate_id = note.id
+            else:
+                candidate_id = f"{note.id}-syl-{idx}"
+                while candidate_id in existing_ids:
+                    candidate_id += "x"
+                existing_ids.add(candidate_id)
+
+            split_note = ScoreNote(
+                id=candidate_id,
+                source_start_ms=ms_cursor,
+                source_end_ms=part_end_ms,
+                source_note_ids=list(note.source_note_ids),
+                pitch_midi=note.pitch_midi,
+                confidence=note.confidence,
+                quantized_start=round(beat_cursor, 8),
+                quantized_duration=round(dur, 8),
+                origin="model",
+                lyric=text,
+                lyric_melisma=False,
+                ornament=None,
+            )
+            new_notes.append(split_note)
+            replacement_perf.append(
+                PerformanceNote(
+                    id=candidate_id,
+                    source_start_ms=ms_cursor,
+                    source_end_ms=part_end_ms,
+                    source_note_ids=list(note.source_note_ids),
+                    pitch_midi=note.pitch_midi,
+                    confidence=note.confidence,
+                    origin="model",
+                )
+            )
+            beat_cursor += dur
+            ms_cursor = part_end_ms
+
+        perf_replacements[note.id] = replacement_perf
+        added_count += k - 1
+
+    if added_count > 0:
+        project.notes = new_notes
+        if project.performance_notes is not None:
+            new_perf: list[PerformanceNote] = []
+            for perf in project.performance_notes:
+                if perf.id in perf_replacements:
+                    new_perf.extend(perf_replacements[perf.id])
+                else:
+                    new_perf.append(perf)
+            project.performance_notes = new_perf
+    return added_count
+
+
+def _merge_same_pitch_melisma_notes(project: ScoreProject) -> int:
+    """Merge contiguous same-pitch melisma continuations back into the preceding syllable note.
+
+    Different-pitch melismas (true pitch turns/runs) are always preserved intact.
+    """
+    if len(project.notes) < 2:
+        return 0
+    ordered = sorted(
+        project.notes, key=lambda note: (note.quantized_start, note.source_start_ms, note.id)
+    )
+    merged_notes: list[ScoreNote] = []
+    removed_ids: set[str] = set()
+    perf_updates: dict[str, tuple[int, list[str]]] = {}
+    merged_count = 0
+
+    for note in ordered:
+        if merged_notes:
+            prev = merged_notes[-1]
+            audio_gap = note.source_start_ms - prev.source_end_ms
+            beat_gap = note.quantized_start - (prev.quantized_start + prev.quantized_duration)
+            can_merge = (
+                note.origin == "model"
+                and prev.origin == "model"
+                and note.lyric_melisma
+                and note.lyric is None
+                and note.ornament is None
+                and prev.ornament is None
+                and (prev.lyric is not None or prev.lyric_melisma)
+                and prev.pitch_midi == note.pitch_midi
+                and -30 <= audio_gap <= 80
+                and -1e-6 <= beat_gap <= 0.125 + 1e-6
+            )
+            if can_merge:
+                prev.source_end_ms = max(prev.source_end_ms, note.source_end_ms)
+                prev.quantized_duration = round(
+                    (note.quantized_start + note.quantized_duration) - prev.quantized_start, 8
+                )
+                for sid in note.source_note_ids:
+                    if sid not in prev.source_note_ids:
+                        prev.source_note_ids.append(sid)
+                removed_ids.add(note.id)
+                perf_updates[prev.id] = (prev.source_end_ms, list(prev.source_note_ids))
+                merged_count += 1
+                continue
+        merged_notes.append(note)
+
+    if merged_count > 0:
+        project.notes = merged_notes
+        if project.performance_notes is not None:
+            new_perf: list[PerformanceNote] = []
+            for perf in project.performance_notes:
+                if perf.id in removed_ids:
+                    continue
+                if perf.id in perf_updates:
+                    end_ms, sids = perf_updates[perf.id]
+                    new_perf.append(
+                        perf.model_copy(
+                            update={"source_end_ms": end_ms, "source_note_ids": sids}
+                        )
+                    )
+                else:
+                    new_perf.append(perf)
+            project.performance_notes = new_perf
+    return merged_count
 
 
 def align_project_lyrics(
@@ -803,6 +985,7 @@ def align_project_lyrics(
     raw_text: str,
     *,
     detect_ornaments: bool = True,
+    adjust_notes: bool = True,
     clear_existing: bool = False,
     asr_alignment: dict[str, object] | None = None,
 ) -> ScoreProject:
@@ -861,14 +1044,20 @@ def align_project_lyrics(
     timed_syllables = (
         _extract_asr_timed_syllables(asr_alignment) if isinstance(asr_alignment, dict) else []
     )
+    asr_note_syllables: dict[str, list[TimedSyllable]] | None = None
+    restored_notes = 0
+    split_notes = 0
+    merged_melisma_notes = 0
+
     if timed_syllables and ordered:
-        restored = _restore_merged_raw_notes_for_asr(project, timed_syllables)
-        if restored > 0:
-            ordered = sorted(
-                project.notes,
-                key=lambda note: (note.quantized_start, note.source_start_ms, note.id),
-            )
-        matched, grace_count = _align_timed_syllables_dp(
+        if adjust_notes:
+            restored_notes = _restore_merged_raw_notes_for_asr(project, timed_syllables)
+            if restored_notes > 0:
+                ordered = sorted(
+                    project.notes,
+                    key=lambda note: (note.quantized_start, note.source_start_ms, note.id),
+                )
+        matched, grace_count, asr_note_syllables = _align_timed_syllables_dp(
             ordered, timed_syllables, detect_ornaments=detect_ornaments
         )
         generated_lrc = (
@@ -919,6 +1108,10 @@ def align_project_lyrics(
     else:
         method = "empty"
 
+    if adjust_notes and project.notes:
+        split_notes = _split_multi_syllable_notes(project, asr_note_syllables)
+        merged_melisma_notes = _merge_same_pitch_melisma_notes(project)
+
     project.lyrics_source = LyricsSource(
         raw_text=raw_text,
         format="lrc" if parsed.fmt == "lrc" else "plain",
@@ -940,6 +1133,10 @@ def align_project_lyrics(
                 "total_syllables": parsed.total_syllables,
                 "detected_grace_notes": grace_count,
                 "detect_ornaments": detect_ornaments,
+                "adjust_notes": adjust_notes,
+                "restored_notes": restored_notes,
+                "split_notes": split_notes,
+                "merged_melisma_notes": merged_melisma_notes,
             },
         )
     )

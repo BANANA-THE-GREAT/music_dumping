@@ -399,9 +399,9 @@ def test_asr_restores_stitched_same_pitch_raw_notes_for_repeated_syllables() -> 
     assert project.notes[3].quantized_duration == 0.25
 
 
-def test_zero_drop_preserves_all_syllables_when_notes_fewer_than_syllables() -> None:
+def test_zero_drop_splits_or_preserves_multi_syllable_notes_and_merges_same_pitch_melisma() -> None:
     project = _sample_project()
-    # Keep only 2 notes for a 3-character phrase without raw_notes split available.
+    # Keep only 2 notes (0.75 + 0.75 beats) for a 3-character phrase without raw_notes split.
     project.notes = project.notes[:2]
     asr_alignment = {
         "model": "whisper-small",
@@ -419,14 +419,78 @@ def test_zero_drop_preserves_all_syllables_when_notes_fewer_than_syllables() -> 
             }
         ],
     }
-    align_project_lyrics(project, "非是劫", detect_ornaments=False, asr_alignment=asr_alignment)
-    combined = "".join(n.lyric or "" for n in project.notes)
-    assert combined == "非是劫"
+    # With adjust_notes=False, notes stay intact and multi-char lyric renders with jp-lyric-multi.
+    align_project_lyrics(
+        project,
+        "非是劫",
+        detect_ornaments=False,
+        adjust_notes=False,
+        asr_alignment=asr_alignment,
+    )
+    assert len(project.notes) == 2
+    assert "".join(n.lyric or "" for n in project.notes) == "非是劫"
     assert project.lyrics_source is not None
     assert project.lyrics_source.matched_syllables == 3
     svg = render_jianpu_svg(project).decode()
     assert "jp-lyric-multi" in svg
 
-    # LRC fallback must also preserve all characters when notes < syllables.
-    align_project_lyrics(project, "[00:10.00]非是劫", detect_ornaments=False)
-    assert "".join(n.lyric or "" for n in project.notes) == "非是劫"
+    # With adjust_notes=True (default), the multi-char note splits cleanly into 1 char per note.
+    align_project_lyrics(
+        project,
+        "非是劫",
+        detect_ornaments=False,
+        adjust_notes=True,
+        asr_alignment=asr_alignment,
+    )
+    assert len(project.notes) == 3
+    assert [n.lyric for n in project.notes] == ["非", "是", "劫"]
+    assert round(sum(n.quantized_duration for n in project.notes), 6) == 1.5
+
+    # Same-pitch contiguous melisma merges into the host syllable; different-pitch melisma stays.
+    melisma_project = _sample_project()
+    melisma_project.notes = [
+        ScoreNote(
+            id="m0",
+            source_start_ms=10_000,
+            source_end_ms=10_200,
+            source_note_ids=["g0"],
+            pitch_midi=57,
+            confidence=1.0,
+            quantized_start=0.0,
+            quantized_duration=0.25,
+            origin="model",
+        ),
+        ScoreNote(
+            id="m1-same",
+            source_start_ms=10_200,
+            source_end_ms=10_550,
+            source_note_ids=["g1"],
+            pitch_midi=57,
+            confidence=1.0,
+            quantized_start=0.25,
+            quantized_duration=0.5,
+            origin="model",
+        ),
+        ScoreNote(
+            id="m2-diff",
+            source_start_ms=10_550,
+            source_end_ms=10_900,
+            source_note_ids=["g2"],
+            pitch_midi=60,
+            confidence=1.0,
+            quantized_start=0.75,
+            quantized_duration=0.5,
+            origin="model",
+        ),
+    ]
+    align_project_lyrics(
+        melisma_project,
+        "[00:10.00]偏",
+        detect_ornaments=False,
+        adjust_notes=True,
+    )
+    assert len(melisma_project.notes) == 2
+    assert melisma_project.notes[0].lyric == "偏"
+    assert melisma_project.notes[0].quantized_duration == 0.75
+    assert melisma_project.notes[1].pitch_midi == 60
+    assert melisma_project.notes[1].lyric_melisma is True

@@ -404,6 +404,7 @@ class LyricsAlignRequest(BaseModel):
     text: str = Field(default="", max_length=100_000)
     detect_ornaments: bool = True
     use_asr: bool = True
+    adjust_notes: bool = True
     clear_existing: bool = False
 
 

@@ -252,7 +252,7 @@ $("#project-list").addEventListener("click", (event) => {
 });
 $(".analysis-panel").insertAdjacentHTML(
   "afterend",
-  '<section id="structure-editor"></section><details id="lyrics-panel" class="lyrics-panel"><summary>歌词与倚音（简谱专用）</summary><textarea id="lyrics-text" placeholder="粘贴纯歌词或 LRC 时间轴（例如 [00:11.20]谁说不堪人间），纯文本会自动通过语音模型生成时间轴对齐"></textarea><div class="lyrics-actions"><input id="lyrics-file" type="file" accept=".lrc,.txt,text/plain" hidden><button id="import-lyrics" type="button">导入 LRC / TXT</button><label><input id="lyrics-use-asr" type="checkbox" checked> 语音模型对齐时间轴</label><label><input id="lyrics-detect-ornaments" type="checkbox" checked> 自动识别前倚音</label><button id="apply-lyrics" type="button" disabled>自动对齐配词</button><button id="apply-generated-lrc" type="button" class="hidden">填入生成的 LRC</button><button id="clear-lyrics" type="button" disabled>清空歌词</button><output id="lyrics-status"></output></div></details>',
+  '<section id="structure-editor"></section><details id="lyrics-panel" class="lyrics-panel"><summary>歌词与倚音（简谱专用）</summary><textarea id="lyrics-text" placeholder="粘贴纯歌词或 LRC 时间轴（例如 [00:11.20]谁说不堪人间），纯文本会自动通过语音模型生成时间轴对齐"></textarea><div class="lyrics-actions"><input id="lyrics-file" type="file" accept=".lrc,.txt,text/plain" hidden><button id="import-lyrics" type="button">导入 LRC / TXT</button><label><input id="lyrics-use-asr" type="checkbox" checked> 语音模型对齐时间轴</label><label><input id="lyrics-adjust-notes" type="checkbox" checked> 按歌词自动拆合音符</label><label><input id="lyrics-detect-ornaments" type="checkbox" checked> 自动识别前倚音</label><button id="apply-lyrics" type="button" disabled>自动对齐配词</button><button id="apply-generated-lrc" type="button" class="hidden">填入生成的 LRC</button><button id="clear-lyrics" type="button" disabled>清空歌词</button><output id="lyrics-status"></output></div></details>',
 );
 const structureEditor = new StructureEditor($("#structure-editor"), {
   selectedBeat: () => selectedNoteIndex === null ? null : scoreHistory?.value[selectedNoteIndex]?.quantized_start ?? null,
@@ -2254,6 +2254,7 @@ $("#apply-lyrics").addEventListener("click", async () => {
   const text = $<HTMLTextAreaElement>("#lyrics-text").value;
   const detectOrnaments = $<HTMLInputElement>("#lyrics-detect-ornaments").checked;
   const useAsr = $<HTMLInputElement>("#lyrics-use-asr").checked;
+  const adjustNotes = $<HTMLInputElement>("#lyrics-adjust-notes").checked;
   editSaving = true;
   refreshSelection();
   if (useAsr && text.trim() && !/\[\d{1,3}:\d{2}/.test(text)) {
@@ -2265,6 +2266,7 @@ $("#apply-lyrics").addEventListener("click", async () => {
       text,
       detect_ornaments: detectOrnaments,
       use_asr: useAsr,
+      adjust_notes: adjustNotes,
     });
     applyApiProject(serverProject);
     await render();

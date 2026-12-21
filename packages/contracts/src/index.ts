@@ -62,6 +62,7 @@ export interface LyricsAlignRequest {
   text: string;
   detect_ornaments?: boolean;
   use_asr?: boolean;
+  adjust_notes?: boolean;
   clear_existing?: boolean;
 }
 export interface PitchBendPoint {
