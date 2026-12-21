@@ -15,9 +15,86 @@ from vss_worker.adapters import (
 from vss_worker.melody import quantized_notes, refine_melody
 
 
-def _transcription_diagnostics(vocal_path: Path, notes: list[DetectedNote]) -> dict[str, object]:
+def _read_mono_rms_frames(audio_path: Path, frame_ms: int = 20) -> tuple[list[float], int]:
+    """Return 20ms RMS frame energies and duration_ms for a WAV/audio file."""
     try:
         import soundfile as sf  # type: ignore[import-not-found]
+
+        samples, sample_rate = sf.read(audio_path, always_2d=False, dtype="float32")
+        if getattr(samples, "ndim", 1) > 1:
+            samples = samples.mean(axis=1)
+        frame_size = max(1, int(sample_rate * frame_ms / 1000))
+        energies = [
+            float((frame * frame).mean() ** 0.5)
+            for frame in (
+                samples[start : start + frame_size]
+                for start in range(0, len(samples), frame_size)
+            )
+            if len(frame)
+        ]
+        return energies, round(len(samples) / sample_rate * 1000)
+    except Exception:
+        pass
+    try:
+        import array
+        import wave
+
+        with wave.open(str(audio_path), "rb") as wav:
+            channels = wav.getnchannels()
+            sample_width = wav.getsampwidth()
+            sample_rate = wav.getframerate()
+            frame_count = wav.getnframes()
+            if sample_width != 2 or sample_rate <= 0 or frame_count <= 0:
+                return [], 0
+            pcm = array.array("h")
+            pcm.frombytes(wav.readframes(frame_count))
+        mono = (
+            [
+                sum(pcm[i : i + channels]) / (channels * 32768.0)
+                for i in range(0, len(pcm), channels)
+            ]
+            if channels > 1
+            else [value / 32768.0 for value in pcm]
+        )
+        frame_size = max(1, int(sample_rate * frame_ms / 1000))
+        energies = []
+        for start in range(0, len(mono), frame_size):
+            chunk = mono[start : start + frame_size]
+            if chunk:
+                energies.append(math.sqrt(sum(v * v for v in chunk) / len(chunk)))
+        return energies, round(len(mono) / sample_rate * 1000)
+    except Exception:
+        return [], 0
+
+
+def _filter_low_energy_notes(
+    vocal_path: Path, notes: list[DetectedNote]
+) -> tuple[list[DetectedNote], int]:
+    """Drop ghost notes detected in near-silent Demucs intro/interlude bleed regions."""
+    if not notes or not vocal_path.exists():
+        return notes, 0
+    energies, duration_ms = _read_mono_rms_frames(vocal_path)
+    if not energies or duration_ms < 200:
+        return notes, 0
+    active = sorted(energy for energy in energies if energy > 1e-4)
+    if not active:
+        return notes, 0
+    p95 = active[min(len(active) - 1, int(len(active) * 0.95))]
+    gate = max(0.004, p95 * 0.05)
+    kept: list[DetectedNote] = []
+    for note in notes:
+        start_frame = max(0, min(len(energies) - 1, int(note.start_seconds * 50)))
+        end_frame = max(start_frame + 1, min(len(energies), int(note.end_seconds * 50)))
+        window = sorted(energies[start_frame:end_frame])
+        note_energy = window[min(len(window) - 1, int(len(window) * 0.75))] if window else 0.0
+        if note_energy >= gate:
+            kept.append(note)
+    return kept, len(notes) - len(kept)
+
+
+def _transcription_diagnostics(vocal_path: Path, notes: list[DetectedNote]) -> dict[str, object]:
+    try:
+        import soundfile as sf
 
         samples, sample_rate = sf.read(vocal_path, always_2d=False, dtype="float32")
         if getattr(samples, "ndim", 1) > 1:
@@ -334,6 +411,7 @@ def build_real_project(
         result = evidence_transcriber.transcribe(vocal, work_dir / "evidence")
         detected = sorted(result.notes, key=lambda note: note.start_seconds)
         transcription_evidence = result.transcription_evidence
+    detected, energy_filtered = _filter_low_energy_notes(vocal, detected)
     engine_name = type(active_transcriber).__name__
     pipeline_steps.append(
         {
@@ -344,6 +422,7 @@ def build_real_project(
                 "elapsed_ms": round((time.perf_counter() - started) * 1000, 2),
                 "device": _runtime_device(active_transcriber),
                 "detected_notes": len(detected),
+                "energy_filtered_notes": energy_filtered,
             },
         }
     )

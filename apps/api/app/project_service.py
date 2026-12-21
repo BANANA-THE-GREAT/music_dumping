@@ -203,6 +203,16 @@ def requantize(project: ScoreProject, request: RequantizeRequest) -> ScoreProjec
                 origin=performance_note.origin,
             )
         )
+    if request.enabled and request.strength >= 0.999:
+        ordered = sorted(quantized, key=lambda item: (item.quantized_start, item.source_start_ms))
+        for left, right in zip(ordered, ordered[1:], strict=False):
+            if left.quantized_start < right.quantized_start:
+                gap_beats = right.quantized_start - (
+                    left.quantized_start + left.quantized_duration
+                )
+                acoustic_gap_ms = right.source_start_ms - left.source_end_ms
+                if 0 < gap_beats <= request.grid + 1e-6 and acoustic_gap_ms <= 160:
+                    left.quantized_duration = right.quantized_start - left.quantized_start
     project.notes = quantized
     by_start: dict[float, list[str]] = {}
     for score_note in quantized:

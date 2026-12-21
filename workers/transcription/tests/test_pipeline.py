@@ -1,7 +1,12 @@
 from pathlib import Path
 
 from vss_worker.adapters import DetectedNote, EvidenceTranscription
-from vss_worker.pipeline import _estimate_bpm_and_offset, build_real_project, estimate_meter
+from vss_worker.pipeline import (
+    _estimate_bpm_and_offset,
+    _filter_low_energy_notes,
+    build_real_project,
+    estimate_meter,
+)
 
 
 class FakeNormalizer:
@@ -159,3 +164,30 @@ def test_tempo_and_offset_estimator_recovers_exact_bpm_and_beat_phase() -> None:
     assert abs(offset_ms - 142) <= 15
     assert confidence > 0.7
     assert method == "onset_phase_coherence"
+
+
+def test_filter_low_energy_notes_drops_intro_silence_ghosts(tmp_path: Path) -> None:
+    import math
+    import struct
+    import wave
+
+    sr = 16000
+    wav_path = tmp_path / "vocals.wav"
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        # 1s near-silent intro bleed + 1s loud vocal tone.
+        intro = [int(3 * math.sin(2 * math.pi * 440 * i / sr)) for i in range(sr)]
+        vocal = [int(10000 * math.sin(2 * math.pi * 440 * i / sr)) for i in range(sr)]
+        wf.writeframes(struct.pack(f"<{len(intro) + len(vocal)}h", *(intro + vocal)))
+
+    kept, dropped = _filter_low_energy_notes(
+        wav_path,
+        [
+            DetectedNote(0.2, 0.5, 69, 0.65, "intro-ghost"),
+            DetectedNote(1.1, 1.5, 69, 0.80, "real-vocal"),
+        ],
+    )
+    assert dropped == 1
+    assert [n.source_id for n in kept] == ["real-vocal"]

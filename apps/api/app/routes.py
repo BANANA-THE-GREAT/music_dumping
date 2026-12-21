@@ -1014,9 +1014,14 @@ def refine_project_melody(
         ]
         refined = refine_melody(detected, request.mode, request.low_pitch, request.high_pitch)
         bpm = project.analysis.tempo_map[0].bpm
-        project.notes = [ScoreNote.model_validate(n) for n in quantized_notes(refined, bpm)]
+        offset_ms = project.quantization.offset_ms
+        project.notes = [
+            ScoreNote.model_validate(n)
+            for n in quantized_notes(refined, bpm, offset_ms=offset_ms)
+        ]
         performance_source = [
-            ScoreNote.model_validate(n) for n in quantized_notes(refined, bpm, monophonic=False)
+            ScoreNote.model_validate(n)
+            for n in quantized_notes(refined, bpm, monophonic=False, offset_ms=offset_ms)
         ]
     project.performance_notes = [
         PerformanceNote(
@@ -1030,7 +1035,7 @@ def refine_project_melody(
         )
         for note in performance_source
     ]
-    if len(project.analysis.tempo_map) > 1 or project.quantization.offset_ms != 0:
+    if len(project.analysis.tempo_map) > 1:
         meter = project.analysis.meter_map[0]
         key = project.analysis.key_map[0]
         requantize(project, RequantizeRequest(

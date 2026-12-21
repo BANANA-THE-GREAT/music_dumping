@@ -167,23 +167,36 @@ def refine_melody_with_diagnostics(
             )
     result: list[DetectedNote] = []
     for _, note in fragments:
-        if note.end_seconds - note.start_seconds < config.minimum_duration_seconds:
+        duration = note.end_seconds - note.start_seconds
+        if duration < config.minimum_duration_seconds:
             decisions.append(
                 NoteDecision((note.source_id or "",), "filter", "selected_fragment_too_short")
             )
             continue
+        if config.mode == "balanced" and duration < 0.10 and note.confidence < 0.45:
+            decisions.append(
+                NoteDecision((note.source_id or "",), "filter", "low_confidence_glide_fragment")
+            )
+            continue
         prior_note = result[-1] if result else None
         stitch_gap = 0.04 if config.mode == "conservative" else 0.08
+        gap = note.start_seconds - prior_note.end_seconds if prior_note is not None else -1.0
+        short_fragment = (
+            prior_note is not None
+            and min(prior_note.end_seconds - prior_note.start_seconds, duration) < 0.18
+        )
+        continuous_sustain_split = (
+            config.mode == "balanced"
+            and prior_note is not None
+            and 0 <= gap <= 0.025
+            and note.confidence <= prior_note.confidence * 0.92
+        )
         should_stitch = (
             config.stitch_short_fragments
             and prior_note is not None
             and prior_note.pitch_midi == note.pitch_midi
-            and 0 <= note.start_seconds - prior_note.end_seconds <= stitch_gap
-            and min(
-                prior_note.end_seconds - prior_note.start_seconds,
-                note.end_seconds - note.start_seconds,
-            )
-            < 0.18
+            and 0 <= gap <= stitch_gap
+            and (short_fragment or continuous_sustain_split)
         )
         if should_stitch and prior_note is not None:
             merged_ids = tuple(filter(None, (prior_note.source_id, note.source_id)))
@@ -322,15 +335,23 @@ def quantize_with_diagnostics(
             cast(int, item["pitch_midi"]),
         )
     )
-    # Do not let minimum grid durations introduce overlapping melody notes.
+    # Do not let minimum grid durations introduce overlapping melody notes,
+    # and close single-grid rests caused by short consonant/release dips (< 160 ms).
     for left, right in zip(result, result[1:], strict=False):
         left_start = cast(float, left["quantized_start"])
         right_start = cast(float, right["quantized_start"])
         if config.monophonic and left_start < right_start:
-            left["quantized_duration"] = min(
+            left_duration = min(
                 cast(float, left["quantized_duration"]),
                 right_start - left_start,
             )
+            gap_beats = right_start - (left_start + left_duration)
+            acoustic_gap_ms = cast(int, right["source_start_ms"]) - cast(
+                int, left["source_end_ms"]
+            )
+            if 0 < gap_beats <= config.grid + 1e-6 and acoustic_gap_ms <= 160:
+                left_duration = right_start - left_start
+            left["quantized_duration"] = left_duration
     return QuantizationResult(result, decisions, config)
 
 

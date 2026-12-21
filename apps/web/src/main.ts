@@ -307,6 +307,8 @@ let syncingAudio = false;
 let syncedAudioRange: { start: number; end: number; loop: boolean } | null = null;
 let sourceAudioUrl = "";
 let vocalsAudioUrl = "";
+let vocalsBuffer: AudioBuffer | null = null;
+let vocalsBufferUrl = "";
 let transcriptionBusy = false;
 let taskAbort: AbortController | null = null;
 let activeJobId: string | null = null;
@@ -663,6 +665,8 @@ async function loadServerAudio(project: ApiScoreProject) {
   const url = api.audioUrl(project.project_id);
   sourceAudioUrl = url;
   vocalsAudioUrl = project.source.vocal_object_key ? api.audioUrl(project.project_id, "vocals") : "";
+  vocalsBuffer = null;
+  vocalsBufferUrl = "";
   vocalPreview.setSource(url);
   vocalPreview.setVocals(
     vocalsAudioUrl,
@@ -2293,12 +2297,43 @@ play.addEventListener("click", async () => {
     const sourceEnabled = playbackMode === "source" || playbackMode === "mix-source";
     const vocalsEnabled = playbackMode === "vocals" || playbackMode === "mix-vocals";
     const scoreEnabled = playbackMode === "score" || playbackMode === "mix-source" || playbackMode === "mix-vocals";
+    const backingVolume = sourceEnabled
+      ? Number($<HTMLInputElement>("#source-volume").value) / 100
+      : Number($<HTMLInputElement>("#vocal-volume").value) / 100;
+    let backingBuffer: AudioBuffer | null = null;
     if (sourceEnabled) {
-      audio.src = sourceAudioUrl || audio.src;
-      audio.volume = Number($<HTMLInputElement>("#source-volume").value) / 100;
-    } else if (vocalsEnabled) {
-      audio.src = vocalsAudioUrl || audio.src;
-      audio.volume = Number($<HTMLInputElement>("#vocal-volume").value) / 100;
+      backingBuffer = sourceBuffer;
+    } else if (vocalsEnabled && vocalsAudioUrl) {
+      if (vocalsBuffer && vocalsBufferUrl === vocalsAudioUrl) {
+        backingBuffer = vocalsBuffer;
+      } else {
+        try {
+          const response = await fetch(vocalsAudioUrl);
+          if (response.ok) {
+            const bytes = await response.arrayBuffer();
+            const decodeCtx = new AudioContext();
+            try {
+              vocalsBuffer = await decodeCtx.decodeAudioData(bytes.slice(0));
+              vocalsBufferUrl = vocalsAudioUrl;
+              backingBuffer = vocalsBuffer;
+            } finally {
+              await decodeCtx.close();
+            }
+          }
+        } catch {
+          backingBuffer = null;
+        }
+      }
+      if (!playing) return;
+    }
+    if (!backingBuffer) {
+      if (sourceEnabled) {
+        audio.src = sourceAudioUrl || audio.src;
+        audio.volume = backingVolume;
+      } else if (vocalsEnabled) {
+        audio.src = vocalsAudioUrl || audio.src;
+        audio.volume = backingVolume;
+      }
     }
     const playbackEntries = allPlaybackNotes
       .map((note, index) => ({ note, index }))
@@ -2341,6 +2376,16 @@ play.addEventListener("click", async () => {
       ),
     ];
     let previousActive = "";
+    const backingTrack =
+      audioEnabled && backingBuffer && clipEndSeconds > clipStartSeconds
+        ? {
+            buffer: backingBuffer,
+            offsetSeconds: clipStartSeconds + offsetSeconds,
+            durationSeconds: clipEndSeconds - clipStartSeconds,
+            volume: backingVolume,
+            playbackRate,
+          }
+        : undefined;
     const playClip = async () => {
       if (!playing) return;
       await scorePlayer.play(
@@ -2394,10 +2439,25 @@ play.addEventListener("click", async () => {
             stop();
           }
         },
-        Number($<HTMLInputElement>("#score-volume").value) / 100,
+        scoreEnabled ? Number($<HTMLInputElement>("#score-volume").value) / 100 : 0,
+        backingTrack,
       );
     };
-    if (audioEnabled && sourceBuffer && clipEndSeconds > clipStartSeconds) {
+    if (backingTrack || scoreEnabled) {
+      if (audioEnabled && !backingTrack && sourceBuffer && clipEndSeconds > clipStartSeconds) {
+        syncingAudio = true;
+        syncedAudioRange = {
+          start: Math.max(0, clipStartSeconds + offsetSeconds),
+          end: Math.max(0, clipEndSeconds + offsetSeconds),
+          loop: loopEnabled,
+        };
+        audio.currentTime = Math.max(0, Math.min(clipStartSeconds + offsetSeconds, audio.duration || clipStartSeconds + offsetSeconds));
+        audio.playbackRate = playbackRate;
+        audio.preservesPitch = true;
+        await audio.play();
+      }
+      await playClip();
+    } else if (audioEnabled) {
       syncingAudio = true;
       syncedAudioRange = {
         start: Math.max(0, clipStartSeconds + offsetSeconds),
@@ -2408,9 +2468,6 @@ play.addEventListener("click", async () => {
       audio.playbackRate = playbackRate;
       audio.preservesPitch = true;
       await audio.play();
-    }
-    if (scoreEnabled) await playClip();
-    else if (audioEnabled) {
       audio.addEventListener("ended", stop, { once: true });
     }
   } catch (error) {

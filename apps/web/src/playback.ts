@@ -59,10 +59,20 @@ export function scheduleVoice(
   return oscillator;
 }
 
+export interface BackingTrackOptions {
+  buffer: AudioBuffer;
+  offsetSeconds: number;
+  durationSeconds: number;
+  volume: number;
+  playbackRate: number;
+}
+
 export class ScorePlayer {
   private context: AudioContext | null = null;
   private voices: OscillatorNode[] = [];
   private master: GainNode | null = null;
+  private backingSource: AudioBufferSourceNode | null = null;
+  private backingGain: GainNode | null = null;
   private frame = 0;
   private generation = 0;
   private clearHighlight: (() => void) | null = null;
@@ -78,11 +88,12 @@ export class ScorePlayer {
     highlight: (indices: number[], seconds: number) => void,
     ended: () => void,
     volume = 0.8,
+    backingTrack?: BackingTrackOptions,
   ) {
     this.stop();
     const generation = this.generation;
     const timeline = playbackTimeline(notes, bpm);
-    if (!timeline.length) {
+    if (!timeline.length && !backingTrack) {
       ended();
       return;
     }
@@ -94,28 +105,65 @@ export class ScorePlayer {
     const compressor = context.createDynamicsCompressor();
     master.connect(compressor).connect(context.destination);
     this.clearHighlight = () => highlight([], 0);
-    // Schedule on the audio clock, independently of rendering and JS timer jitter.
+    // Schedule synth and backing audio on the same audio-clock origin to prevent drift/lag.
     const origin = context.currentTime + 0.06;
-    this.voices = timeline.map((n) =>
-      scheduleVoice(context, master, n, origin),
-    );
-    const lastVoice = this.voices.reduce(
-      (last, voice, i) => (timeline[i].end > timeline[last].end ? i : last),
-      0,
-    );
-    const finishVoice = this.voices[lastVoice];
-    const disconnectVoice = finishVoice.onended;
-    finishVoice.onended = (event) => {
-      disconnectVoice?.call(finishVoice, event);
+    const finishPlayback = () => {
       if (generation === this.generation) {
         this.voices = [];
         this.master = null;
+        this.backingSource = null;
+        this.backingGain = null;
         this.stop();
         ended();
       }
       master.disconnect();
       compressor.disconnect();
     };
+    if (backingTrack && backingTrack.durationSeconds > 0) {
+      const rate = backingTrack.playbackRate > 0 ? backingTrack.playbackRate : 1;
+      const startWhen =
+        backingTrack.offsetSeconds < 0
+          ? origin + -backingTrack.offsetSeconds / rate
+          : origin;
+      const bufferOffset = Math.max(0, backingTrack.offsetSeconds);
+      const remaining = backingTrack.buffer.duration - bufferOffset;
+      const clipDuration =
+        backingTrack.offsetSeconds < 0
+          ? backingTrack.durationSeconds + backingTrack.offsetSeconds
+          : backingTrack.durationSeconds;
+      const playDuration = Math.min(clipDuration, remaining);
+      if (playDuration > 0 && bufferOffset < backingTrack.buffer.duration) {
+        const source = context.createBufferSource();
+        const gain = context.createGain();
+        source.buffer = backingTrack.buffer;
+        source.playbackRate.value = rate;
+        gain.gain.value = Math.max(0, Math.min(1, backingTrack.volume));
+        source.connect(gain).connect(context.destination);
+        source.start(startWhen, bufferOffset, playDuration);
+        this.backingSource = source;
+        this.backingGain = gain;
+      }
+    }
+    if (timeline.length && volume > 0) {
+      this.voices = timeline.map((n) =>
+        scheduleVoice(context, master, n, origin),
+      );
+      const lastVoice = this.voices.reduce(
+        (last, voice, i) => (timeline[i].end > timeline[last].end ? i : last),
+        0,
+      );
+      const finishVoice = this.voices[lastVoice];
+      const disconnectVoice = finishVoice.onended;
+      finishVoice.onended = (event) => {
+        disconnectVoice?.call(finishVoice, event);
+        finishPlayback();
+      };
+    } else if (this.backingSource) {
+      this.backingSource.onended = () => finishPlayback();
+    } else {
+      finishPlayback();
+      return;
+    }
     const tick = () => {
       if (generation !== this.generation) return;
       const outputTime = context.getOutputTimestamp?.().contextTime ?? 0;
@@ -141,8 +189,26 @@ export class ScorePlayer {
       master.gain.linearRampToValueAtTime(0, now + 0.012);
       for (const voice of this.voices) voice.stop(now + 0.015);
     }
+    if (this.context && this.backingSource && this.backingGain) {
+      const now = this.context.currentTime;
+      const source = this.backingSource;
+      const gain = this.backingGain;
+      source.onended = null;
+      gain.gain.cancelScheduledValues(now);
+      gain.gain.setValueAtTime(gain.gain.value, now);
+      gain.gain.linearRampToValueAtTime(0, now + 0.012);
+      try {
+        source.stop(now + 0.015);
+      } catch {
+        // Ignore already-stopped AudioBufferSourceNode.
+      }
+      source.disconnect();
+      gain.disconnect();
+    }
     this.voices = [];
     this.master = null;
+    this.backingSource = null;
+    this.backingGain = null;
     this.clearHighlight?.();
     this.clearHighlight = null;
   }

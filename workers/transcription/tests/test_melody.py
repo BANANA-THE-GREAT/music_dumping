@@ -78,3 +78,34 @@ def test_diagnostics_document_keeps_all_pipeline_stages() -> None:
     assert len(document["refined_notes"]) == 1
     assert len(document["quantized_notes"]) == 1
     assert document["quantized_notes"][0]["source_note_ids"] == ["raw-000000"]
+
+
+def test_merges_continuous_sustain_splits_and_drops_low_conf_glides() -> None:
+    notes = [
+        N(0.0, 0.30, 69, 0.70, "head"),
+        N(0.30, 0.58, 69, 0.45, "tail"),  # 0ms gap lower-conf sustain split -> merge
+        N(0.60, 0.67, 67, 0.30, "glide"),  # 70ms low-conf glide -> drop
+        N(0.68, 1.00, 72, 0.75, "next"),
+    ]
+    refined = refine_melody(notes, mode="balanced")
+    summary = [
+        (n.pitch_midi, round(n.start_seconds, 2), round(n.end_seconds, 2)) for n in refined
+    ]
+    assert summary == [(69, 0.0, 0.58), (72, 0.68, 1.0)]
+
+
+def test_legato_quantization_closes_tiny_single_grid_rests_but_keeps_breaths() -> None:
+    # At 120 BPM (500ms/beat), grid=0.25 (125ms).
+    # Note 0 ends at 360ms (0.75), Note 1 starts at 500ms (1.00): 140ms gap -> close rest.
+    # Note 1 ends at 760ms (1.50), Note 2 starts at 1000ms (2.00): 240ms breath -> keep rest.
+    notes = [
+        N(0.0, 0.36, 62, 0.9, "a"),
+        N(0.50, 0.76, 65, 0.9, "b"),
+        N(1.00, 1.50, 67, 0.9, "c"),
+    ]
+    quantized = quantized_notes(notes, 120.0)
+    assert quantized[0]["quantized_start"] == 0.0
+    assert quantized[0]["quantized_duration"] == 1.0
+    assert quantized[1]["quantized_start"] == 1.0
+    assert quantized[1]["quantized_duration"] == 0.5
+    assert quantized[2]["quantized_start"] == 2.0
