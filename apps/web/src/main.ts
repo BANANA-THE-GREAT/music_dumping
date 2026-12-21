@@ -50,6 +50,9 @@ const FAILED_JOB_KEY = "vocal-score.failed-job";
 const LAST_PROJECT_KEY = "vocal-score.last-project";
 document.querySelector<HTMLDivElement>("#app")!.innerHTML =
   `<main><header><div><span class="eyebrow">VOCAL SCORE STUDIO</span><h1>拾音</h1></div><p>从一首歌里分离人声，自动识别速度、拍号与调性，生成可演奏的简谱和五线谱。</p></header><section class="workbench"><aside><label class="drop" id="drop"><input id="file" type="file" accept="audio/*"><span class="drop-icon">↥</span><strong>放入歌曲或人声以创建新项目</strong><small>MP3 · WAV · OGG · FLAC</small></label><audio id="audio" controls></audio><div class="field"><label>人声分离 <output id="isolateValue">82%</output></label><input id="isolate" type="range" min="0" max="100" value="82"><small>适合主唱居中的立体声歌曲</small></div><div class="field"><label>识别灵敏度</label><select id="sensitivity"><option value="0.35">均衡</option><option value="0.48">保守</option><option value="0.25">灵敏</option></select></div><button class="primary" id="transcribe" disabled>开始扒谱</button><button class="ghost" id="example">载入完整示例</button><section id="task-progress" aria-label="转录任务进度"></section><p class="status" id="status" role="status">等待音频</p></aside><article><section class="analysis-panel"><div><span>速度 BPM</span><input id="bpm" type="number" min="40" max="240" value="120"><small id="bpmConfidence">待分析</small></div><div><span>拍号</span><select id="meter"><option value="4">4 / 4</option><option value="3">3 / 4</option></select><small id="meterConfidence">待分析</small></div><div><span>调性</span><section><select id="key">${KEYS.map((k, i) => `<option value="${i}">${k}</option>`).join("")}</select><select id="mode"><option value="major">大调</option><option value="minor">小调</option></select></section><small id="keyConfidence">待分析</small></div></section><div class="toolbar"><div class="actions"><button id="play" disabled>▶ 演奏</button><button id="midi" disabled>导出 MIDI</button><button id="xml" disabled>导出 MusicXML</button><button id="staff-export" disabled>导出五线谱</button><button id="jianpu-export" disabled>导出简谱</button></div></div><div class="score-shell"><div class="score-content"><div id="staff" class="score hidden"></div><div id="jianpu" class="score"></div><div class="empty" id="empty"><div>♪</div><strong>完整乐谱会出现在这里</strong><span>新建谱面后，点击“开始扒谱”生成音符</span></div></div><nav class="score-tools" aria-label="谱面工具"><div class="tabs"><button class="active" data-view="jianpu">简谱</button><button data-view="staff">五线谱</button></div></nav></div></article></section><footer>本地处理 · 不上传音频 · 自动识别结果可手动修正</footer></main>`;
+document
+  .querySelector(".toolbar .actions")!
+  .insertAdjacentHTML("afterbegin", `<span class="toolbar-label">导出</span>`);
 const staffExportButton = document.querySelector<HTMLButtonElement>("#staff-export")!;
 staffExportButton.insertAdjacentHTML(
   "beforebegin",
@@ -80,7 +83,7 @@ document
   .querySelector(".score-tools")!
   .insertAdjacentHTML(
     "beforeend",
-    `<div class="edit-actions"><button id="undo" title="撤销" aria-label="撤销" disabled>↶</button><button id="redo" title="重做" aria-label="重做" disabled>↷</button><button id="pitch-up" title="升高半音" aria-label="升高半音" disabled>↑</button><button id="pitch-down" title="降低半音" aria-label="降低半音" disabled>↓</button><button id="move-earlier" title="按当前网格提前起音" aria-label="提前起音" disabled>←</button><button id="move-later" title="按当前网格延后起音" aria-label="延后起音" disabled>→</button><button id="shorter" disabled>缩短</button><button id="longer" disabled>延长</button><button id="split" disabled>拆分</button><button id="merge" disabled>与后音合并</button><button id="delete-note" disabled>删除</button></div><output id="playback-state" class="playback-state" aria-live="polite"></output>`,
+    `<div class="edit-actions"><button id="undo" title="撤销" aria-label="撤销" disabled>↶</button><button id="redo" title="重做" aria-label="重做" disabled>↷</button><button id="pitch-up" title="升高半音" aria-label="升高半音" disabled>↑</button><button id="pitch-down" title="降低半音" aria-label="降低半音" disabled>↓</button><button id="move-earlier" title="按当前网格提前起音" aria-label="提前起音" disabled>←</button><button id="move-later" title="按当前网格延后起音" aria-label="延后起音" disabled>→</button><button id="shorter" disabled>缩短</button><button id="longer" disabled>延长</button><button id="split" disabled>拆分</button><button id="merge" title="与后音合并" disabled>合并</button><button id="delete-note" disabled>删除</button></div><output id="playback-state" class="playback-state" aria-live="polite"></output>`,
   );
 const playbackTools = document.createElement("div");
 playbackTools.className = "playback-tools";
@@ -295,6 +298,22 @@ scoreViewTabs.setAttribute("aria-label", "谱面视图");
 scoreViewTop.append($(".jianpu-meta"), scoreViewTabs);
 scoreViewHeader.append(scoreViewTop, $(".toolbar"));
 $(".score-shell").before(scoreViewHeader);
+const advancedPanels = document.createElement("div");
+advancedPanels.className = "advanced-panels";
+advancedPanels.setAttribute("aria-label", "高级调整");
+for (const selector of [
+  "#structure-editor",
+  "#tempo-map-panel",
+  "#playback-mix-panel",
+  "#waveform-panel",
+  "#melody-panel",
+  "#quantization-panel",
+  "#boundary-review",
+]) {
+  const panel = document.querySelector(selector);
+  if (panel) advancedPanels.append(panel);
+}
+$("#lyrics-panel").after(advancedPanels);
 const syncScoreHeaderHeight = () => {
   const height = Math.round(scoreViewHeader.getBoundingClientRect().height);
   if (height > 0) {
