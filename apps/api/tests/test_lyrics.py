@@ -308,3 +308,125 @@ def test_asr_repairs_interlude_drag_and_prevents_cross_line_bleed() -> None:
     assert project.notes[5].lyric is None
     assert project.notes[6].lyric == "苦"
     assert project.notes[7].lyric == "海"
+
+
+def test_asr_restores_stitched_same_pitch_raw_notes_for_repeated_syllables() -> None:
+    project = _sample_project()
+    # Replace notes with 3 notes where note 2 is a stitched same-pitch note (raw_notes has both).
+    project.notes = [
+        ScoreNote(
+            id="n0",
+            source_start_ms=10_000,
+            source_end_ms=10_200,
+            source_note_ids=["game-0"],
+            pitch_midi=69,
+            confidence=1.0,
+            quantized_start=15.0,
+            quantized_duration=0.25,
+            origin="model",
+        ),
+        ScoreNote(
+            id="n1",
+            source_start_ms=10_200,
+            source_end_ms=10_400,
+            source_note_ids=["game-1"],
+            pitch_midi=65,
+            confidence=1.0,
+            quantized_start=15.25,
+            quantized_duration=0.25,
+            origin="model",
+        ),
+        ScoreNote(
+            id="n2-merged",
+            source_start_ms=10_400,
+            source_end_ms=10_900,
+            source_note_ids=["game-2+game-3"],
+            pitch_midi=67,
+            confidence=1.0,
+            quantized_start=15.5,
+            quantized_duration=0.75,
+            origin="model",
+        ),
+    ]
+    project.raw_notes = [
+        project.notes[0].model_copy(deep=True),
+        project.notes[1].model_copy(deep=True),
+        ScoreNote(
+            id="raw-2",
+            source_start_ms=10_400,
+            source_end_ms=10_720,
+            source_note_ids=["game-2"],
+            pitch_midi=67,
+            confidence=1.0,
+            quantized_start=15.5,
+            quantized_duration=0.5,
+            origin="model",
+        ),
+        ScoreNote(
+            id="raw-3",
+            source_start_ms=10_720,
+            source_end_ms=10_900,
+            source_note_ids=["game-3"],
+            pitch_midi=67,
+            confidence=1.0,
+            quantized_start=16.0,
+            quantized_duration=0.25,
+            origin="model",
+        ),
+    ]
+    asr_alignment = {
+        "model": "whisper-small",
+        "generated_lrc": "[00:10.00]非是劫非",
+        "lines": [
+            {
+                "text": "非是劫非",
+                "start_ms": 10_000,
+                "end_ms": 10_900,
+                "syllables": [
+                    {"text": "非", "start_ms": 10_000, "end_ms": 10_200},
+                    {"text": "是", "start_ms": 10_200, "end_ms": 10_400},
+                    {"text": "劫", "start_ms": 10_400, "end_ms": 10_680},
+                    {"text": "非", "start_ms": 10_680, "end_ms": 10_900},
+                ],
+            }
+        ],
+    }
+    align_project_lyrics(project, "非是劫非", detect_ornaments=False, asr_alignment=asr_alignment)
+    assert len(project.notes) == 4
+    assert [n.lyric for n in project.notes] == ["非", "是", "劫", "非"]
+    assert project.notes[2].quantized_duration == 0.5
+    assert project.notes[3].quantized_start == 16.0
+    assert project.notes[3].quantized_duration == 0.25
+
+
+def test_zero_drop_preserves_all_syllables_when_notes_fewer_than_syllables() -> None:
+    project = _sample_project()
+    # Keep only 2 notes for a 3-character phrase without raw_notes split available.
+    project.notes = project.notes[:2]
+    asr_alignment = {
+        "model": "whisper-small",
+        "generated_lrc": "[00:10.00]非是劫",
+        "lines": [
+            {
+                "text": "非是劫",
+                "start_ms": 10_000,
+                "end_ms": 10_950,
+                "syllables": [
+                    {"text": "非", "start_ms": 10_000, "end_ms": 10_250},
+                    {"text": "是", "start_ms": 10_250, "end_ms": 10_450},
+                    {"text": "劫", "start_ms": 10_500, "end_ms": 10_950},
+                ],
+            }
+        ],
+    }
+    align_project_lyrics(project, "非是劫", detect_ornaments=False, asr_alignment=asr_alignment)
+    combined = "".join(n.lyric or "" for n in project.notes)
+    assert combined == "非是劫"
+    assert project.lyrics_source is not None
+    assert project.lyrics_source.matched_syllables == 3
+    svg = render_jianpu_svg(project).decode()
+    assert "jp-lyric-multi" in svg
+
+    # LRC fallback must also preserve all characters when notes < syllables.
+    align_project_lyrics(project, "[00:10.00]非是劫", detect_ornaments=False)
+    assert "".join(n.lyric or "" for n in project.notes) == "非是劫"

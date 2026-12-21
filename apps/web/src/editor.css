@@ -1058,6 +1058,7 @@
 .jp-grace-stroke { fill: none; stroke: currentColor; stroke-width: 1; pointer-events: none; }
 .jp-grace-slur { fill: none; stroke: currentColor; stroke-width: 1; pointer-events: none; }
 .jp-lyric { font: 500 13px "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif; text-anchor: middle; fill: #3f382f; pointer-events: none; }
+.jp-lyric-multi { font-size: 10.5px; letter-spacing: -0.04em; }
 .jp-lyric-melisma { font: 500 11px sans-serif; text-anchor: middle; fill: #9b9080; pointer-events: none; }
 .jp-octave { fill: currentColor; pointer-events: none; }
 .jp-stroke { fill: none; stroke: currentColor; stroke-width: 1.3; pointer-events: none; }

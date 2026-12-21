@@ -183,7 +183,7 @@ def refine_melody_with_diagnostics(
         gap = note.start_seconds - prior_note.end_seconds if prior_note is not None else -1.0
         short_fragment = (
             prior_note is not None
-            and min(prior_note.end_seconds - prior_note.start_seconds, duration) < 0.18
+            and min(prior_note.end_seconds - prior_note.start_seconds, duration) < 0.11
         )
         continuous_sustain_split = (
             config.mode == "balanced"

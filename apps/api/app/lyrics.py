@@ -6,7 +6,7 @@ import math
 import re
 from dataclasses import dataclass
 
-from app.schemas import LyricsSource, PipelineStep, ScoreNote, ScoreProject
+from app.schemas import LyricsSource, PerformanceNote, PipelineStep, ScoreNote, ScoreProject
 
 _LRC_TIME_RE = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
 _LRC_OFFSET_RE = re.compile(r"^\[offset:([+-]?\d+)\]$", re.IGNORECASE)
@@ -163,6 +163,19 @@ def _syllable_head_score(notes: list[ScoreNote], index: int) -> float:
     return score
 
 
+def _join_syllable_texts(texts: list[str]) -> str:
+    """Join multiple syllables assigned to a single merged note cleanly."""
+    if not texts:
+        return ""
+    out = texts[0]
+    for nxt in texts[1:]:
+        if out and nxt and out[-1].isascii() and nxt[0].isascii():
+            out += " " + nxt
+        else:
+            out += nxt
+    return out
+
+
 def _align_segment_dp(
     segment: list[ScoreNote],
     syllables: tuple[str, ...],
@@ -179,12 +192,25 @@ def _align_segment_dp(
         return 0, 0
 
     if n < m:
-        # Fewer notes than syllables: assign sequentially so lyrics stay readable.
+        # Fewer notes than syllables: distribute all syllables chronologically so no character
+        # is silently dropped; longer notes absorb the extra syllables first.
+        counts = [1] * n
+        extra = m - n
+        order = sorted(
+            range(n),
+            key=lambda i: (segment[i].source_end_ms - segment[i].source_start_ms, -i),
+            reverse=True,
+        )
+        for k in range(extra):
+            counts[order[k % n]] += 1
+        cursor = 0
         for idx in range(n):
-            segment[idx].lyric = syllables[idx]
+            chunk = list(syllables[cursor : cursor + counts[idx]])
+            cursor += counts[idx]
+            segment[idx].lyric = _join_syllable_texts(chunk)
             segment[idx].lyric_melisma = False
             segment[idx].ornament = None
-        return n, 0
+        return m, 0
 
     # n >= m: monotonic DP selecting m syllable heads maximizing prominence + even pacing.
     head_scores = [_syllable_head_score(segment, i) for i in range(n)]
@@ -396,6 +422,162 @@ def _extract_asr_timed_syllables(asr_alignment: dict[str, object]) -> list[Timed
     return []
 
 
+def _restore_merged_raw_notes_for_asr(
+    project: ScoreProject,
+    syllables: list[TimedSyllable],
+) -> int:
+    """Un-stitch unedited merged same-pitch model notes when ASR confirms >= 2 syllables inside.
+
+    This recovers repeated-pitch syllables (e.g. two 16th notes on the same degree) that melody
+    stitching previously merged, without touching user-edited notes or creating beat overlaps.
+    """
+    if not project.raw_notes or not syllables or not project.notes:
+        return 0
+
+    raw_by_source: dict[str, ScoreNote] = {}
+    for rn in project.raw_notes:
+        if rn.source_note_ids:
+            raw_by_source.setdefault(rn.source_note_ids[0], rn)
+    if not raw_by_source:
+        return 0
+
+    # Group ASR syllables by line to check phrase-level note deficit.
+    line_ranges: dict[int, tuple[int, int, int]] = {}
+    by_line: dict[int, list[TimedSyllable]] = {}
+    for s in syllables:
+        by_line.setdefault(s.line_index, []).append(s)
+    for line_idx, items in by_line.items():
+        line_ranges[line_idx] = (items[0].start_ms, items[-1].end_ms, len(items))
+
+    existing_ids = {note.id for note in project.notes}
+    grid = max(0.125, min(0.25, project.quantization.grid or 0.25))
+
+    def _split_durations(total_dur: float, part_ms: list[int]) -> list[float]:
+        k = len(part_ms)
+        total_ms = max(1, sum(part_ms))
+        step = grid if total_dur >= k * grid else total_dur / k
+        if step <= 0:
+            return [total_dur / k] * k
+        raw_durs = [max(step, round((total_dur * ms / total_ms) / step) * step) for ms in part_ms]
+        # Adjust last/largest entry so the sum matches total_dur exactly (zero overlap).
+        diff = round(total_dur - sum(raw_durs), 8)
+        while abs(diff) >= step / 2:
+            if diff > 0:
+                idx = max(range(k), key=lambda i: part_ms[i])
+                raw_durs[idx] = round(raw_durs[idx] + step, 8)
+                diff = round(diff - step, 8)
+            else:
+                shrinkable = [i for i in range(k) if raw_durs[i] - step >= step - 1e-8]
+                if not shrinkable:
+                    break
+                idx = max(shrinkable, key=lambda i: raw_durs[i])
+                raw_durs[idx] = round(raw_durs[idx] - step, 8)
+                diff = round(diff + step, 8)
+        # Final exact residual on the last note.
+        residual = round(total_dur - sum(raw_durs), 8)
+        if abs(residual) > 1e-8 and raw_durs[-1] + residual > 1e-6:
+            raw_durs[-1] = round(raw_durs[-1] + residual, 8)
+        return raw_durs
+
+    ordered = sorted(
+        project.notes, key=lambda note: (note.quantized_start, note.source_start_ms, note.id)
+    )
+    new_notes: list[ScoreNote] = []
+    perf_replacements: dict[str, list[PerformanceNote]] = {}
+    restored_count = 0
+
+    for note in ordered:
+        if (
+            note.origin != "model"
+            or len(note.source_note_ids) != 1
+            or "+" not in note.source_note_ids[0]
+        ):
+            new_notes.append(note)
+            continue
+
+        part_ids = [pid for pid in note.source_note_ids[0].split("+") if pid]
+        parts = [raw_by_source[pid] for pid in part_ids if pid in raw_by_source]
+        if len(parts) < 2:
+            new_notes.append(note)
+            continue
+        parts.sort(key=lambda item: item.source_start_ms)
+
+        # Count distinct ASR syllables whose center/onset falls inside this merged note.
+        overlapping_syls = [
+            s
+            for s in syllables
+            if (
+                note.source_start_ms - 80 <= (s.start_ms + s.end_ms) / 2 <= note.source_end_ms + 80
+                or note.source_start_ms - 60 <= s.start_ms <= note.source_end_ms - 30
+            )
+        ]
+        # Also check whether the parent line actually has a note deficit (syllables > notes).
+        should_split = False
+        if len(overlapping_syls) >= 2:
+            line_idx = overlapping_syls[0].line_index
+            l_start, l_end, l_syl_count = line_ranges[line_idx]
+            line_note_count = sum(
+                1
+                for item in ordered
+                if l_start - 250 <= item.source_start_ms <= l_end + 250
+            )
+            if line_note_count < l_syl_count:
+                should_split = True
+
+        if not should_split:
+            new_notes.append(note)
+            continue
+
+        part_ms = [max(1, p.source_end_ms - p.source_start_ms) for p in parts]
+        part_durs = _split_durations(note.quantized_duration, part_ms)
+        beat_cursor = note.quantized_start
+        replacement_perf: list[PerformanceNote] = []
+
+        for k, (part, dur) in enumerate(zip(parts, part_durs, strict=True)):
+            candidate_id = part.id
+            if candidate_id in existing_ids and candidate_id != note.id:
+                candidate_id = f"{note.id}-split-{k}"
+            existing_ids.add(candidate_id)
+            split_note = ScoreNote(
+                id=candidate_id,
+                source_start_ms=part.source_start_ms,
+                source_end_ms=part.source_end_ms,
+                source_note_ids=list(part.source_note_ids),
+                pitch_midi=part.pitch_midi,
+                confidence=part.confidence,
+                quantized_start=round(beat_cursor, 8),
+                quantized_duration=round(dur, 8),
+                origin="model",
+            )
+            beat_cursor += dur
+            new_notes.append(split_note)
+            replacement_perf.append(
+                PerformanceNote(
+                    id=candidate_id,
+                    source_start_ms=part.source_start_ms,
+                    source_end_ms=part.source_end_ms,
+                    source_note_ids=list(part.source_note_ids),
+                    pitch_midi=part.pitch_midi,
+                    confidence=part.confidence,
+                    origin="model",
+                )
+            )
+        perf_replacements[note.id] = replacement_perf
+        restored_count += len(parts) - 1
+
+    if restored_count > 0:
+        project.notes = new_notes
+        if project.performance_notes is not None:
+            new_perf: list[PerformanceNote] = []
+            for perf in project.performance_notes:
+                if perf.id in perf_replacements:
+                    new_perf.extend(perf_replacements[perf.id])
+                else:
+                    new_perf.append(perf)
+            project.performance_notes = new_perf
+    return restored_count
+
+
 def _align_timed_syllables_dp(
     notes: list[ScoreNote],
     syllables: list[TimedSyllable],
@@ -418,7 +600,9 @@ def _align_timed_syllables_dp(
         for i in range(n)
     ]
     skip_note_pen = -0.12
-    skip_syl_pen = -4.6
+    # High skip_syl_pen prevents casually dropping real characters inside sung phrases,
+    # while time_score drops below it for genuine unsung sections (>4.5s away).
+    skip_syl_pen = -8.5
 
     # dp[j][i] = best score aligning syllables[:j] with notes[:i]
     # move: 0 = match (j-1, i-1), 1 = skip note (j, i-1), 2 = skip syllable (j-1, i)
@@ -454,7 +638,7 @@ def _align_timed_syllables_dp(
             elif dt <= 2_400:
                 time_score = -0.2 - (dt - 800.0) / 550.0
             else:
-                time_score = -3.1 - min(5.0, (dt - 2_400.0) / 600.0)
+                time_score = -3.1 - min(9.5, (dt - 2_400.0) / 320.0)
 
             overlap = (
                 0.75
@@ -465,15 +649,15 @@ def _align_timed_syllables_dp(
             boundary_bonus = 0.0
             if is_line_start:
                 if prev_gaps[i - 1] >= 280 and dt <= 1_200:
-                    boundary_bonus += 1.35
-                # Prevent a new line's first character from jumping backward across a rest
-                # onto the trailing note(s) of the previous continuous phrase.
+                    boundary_bonus += 1.5
+                # Strongly prevent a new line's first character from jumping backward across a
+                # rest onto the trailing note(s) of the previous continuous phrase.
                 if (
-                    note.source_end_ms + 500 < s_start
+                    note.source_end_ms + 300 < s_start
                     and prev_gaps[i - 1] < 250
-                    and (next_gaps[i - 1] >= 350 or note.source_end_ms + 900 < s_start)
+                    and (next_gaps[i - 1] >= 300 or note.source_end_ms + 800 < s_start)
                 ):
-                    boundary_bonus -= 3.2
+                    boundary_bonus -= 7.5
 
             match_val = (
                 dp_prev[i - 1]
@@ -509,12 +693,87 @@ def _align_timed_syllables_dp(
             j -= 1
     matched_pairs.reverse()
 
-    matched_note_indices: set[int] = set()
+    syl_to_note: dict[int, int] = {syl_idx: note_idx for syl_idx, note_idx in matched_pairs}
+    note_syls: dict[int, list[int]] = {}
     for syl_idx, note_idx in matched_pairs:
-        notes[note_idx].lyric = syllables[syl_idx].text
+        note_syls.setdefault(note_idx, []).append(syl_idx)
+
+    # Zero-drop recovery: any syllable skipped inside a sung phrase (because notes < syllables)
+    # is placed onto an unassigned note in its strict chronological window, or attached onto the
+    # note whose time span covers it, so no character is silently eaten.
+    for syl_idx in range(m):
+        if syl_idx in syl_to_note:
+            continue
+        syl = syllables[syl_idx]
+        syl_mid = (syl.start_ms + syl.end_ms) / 2.0
+
+        prev_note: int | None = None
+        for k in range(syl_idx - 1, -1, -1):
+            if k in syl_to_note:
+                prev_note = syl_to_note[k]
+                break
+        next_note: int | None = None
+        for k in range(syl_idx + 1, m):
+            if k in syl_to_note:
+                next_note = syl_to_note[k]
+                break
+
+        lo = prev_note if prev_note is not None else 0
+        hi = next_note if next_note is not None else n - 1
+        if lo > hi:
+            continue
+
+        # Skip genuine unsung verses far away from any note in the window.
+        best_dist = min(
+            min(
+                abs(notes[idx].source_start_ms - syl.start_ms),
+                abs((notes[idx].source_start_ms + notes[idx].source_end_ms) / 2.0 - syl_mid),
+            )
+            for idx in range(lo, hi + 1)
+        )
+        if best_dist > 3_000:
+            continue
+
+        # 1. Prefer an unassigned note strictly between prev_note and next_note.
+        strict_lo = (prev_note + 1) if prev_note is not None else 0
+        strict_hi = (next_note - 1) if next_note is not None else n - 1
+        empty_candidates = [
+            idx
+            for idx in range(strict_lo, strict_hi + 1)
+            if idx not in note_syls
+            and abs(notes[idx].source_start_ms - syl.start_ms) <= 2_500
+        ]
+        if empty_candidates:
+            chosen = min(
+                empty_candidates,
+                key=lambda idx: abs(notes[idx].source_start_ms - syl.start_ms),
+            )
+        else:
+            # 2. True note deficit (notes < syllables): attach to the best covering note.
+            def _cover_key(
+                idx: int, s_start: int = syl.start_ms, s_end: int = syl.end_ms, mid: float = syl_mid
+            ) -> tuple[int, float]:
+                note = notes[idx]
+                overlaps = (
+                    0 if min(note.source_end_ms, s_end) > max(note.source_start_ms, s_start) else 1
+                )
+                dist = abs((note.source_start_ms + note.source_end_ms) / 2.0 - mid)
+                return (overlaps, dist)
+
+            chosen = min(range(lo, hi + 1), key=_cover_key)
+
+        syl_to_note[syl_idx] = chosen
+        note_syls.setdefault(chosen, []).append(syl_idx)
+
+    matched_note_indices: set[int] = set()
+    assigned_syllables = 0
+    for note_idx, syl_indices in note_syls.items():
+        syl_indices.sort()
+        notes[note_idx].lyric = _join_syllable_texts([syllables[k].text for k in syl_indices])
         notes[note_idx].lyric_melisma = False
         notes[note_idx].ornament = None
         matched_note_indices.add(note_idx)
+        assigned_syllables += len(syl_indices)
 
     first_matched = min(matched_note_indices) if matched_note_indices else n
     grace_count = 0
@@ -536,7 +795,7 @@ def _align_timed_syllables_dp(
                 notes[idx].lyric = None
                 notes[idx].lyric_melisma = True
                 notes[idx].ornament = None
-    return len(matched_pairs), grace_count
+    return assigned_syllables, grace_count
 
 
 def align_project_lyrics(
@@ -603,6 +862,12 @@ def align_project_lyrics(
         _extract_asr_timed_syllables(asr_alignment) if isinstance(asr_alignment, dict) else []
     )
     if timed_syllables and ordered:
+        restored = _restore_merged_raw_notes_for_asr(project, timed_syllables)
+        if restored > 0:
+            ordered = sorted(
+                project.notes,
+                key=lambda note: (note.quantized_start, note.source_start_ms, note.id),
+            )
         matched, grace_count = _align_timed_syllables_dp(
             ordered, timed_syllables, detect_ornaments=detect_ornaments
         )

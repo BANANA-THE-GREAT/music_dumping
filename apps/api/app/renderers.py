@@ -441,6 +441,7 @@ def render_jianpu_svg(project: ScoreProject) -> bytes:
         "font-size:28px;fill:#5f584e}.jp-tie{fill:none;stroke:#201d19;"
         "stroke-width:1.5}.jp-underline{stroke:#201d19;stroke-width:1.8}"
         '.jp-lyric{font-family:"Noto Sans SC",sans-serif;font-size:16px;fill:#3f382f}'
+        '.jp-lyric-multi{font-size:13px;letter-spacing:-0.04em}'
         '.jp-grace{font-family:"Noto Sans SC",sans-serif;font-size:17px;'
         "font-weight:600;fill:#5b5246}"
         ".jp-meta{font-family:sans-serif;font-size:15px;"
@@ -564,8 +565,11 @@ def render_jianpu_svg(project: ScoreProject) -> bytes:
                         if note.lyric:
                             lower_dots = abs(octave) if octave < 0 else 0
                             lyric_y = top + 46 + underlines * 6 + lower_dots * 9
+                            lyric_cls = (
+                                "jp-lyric jp-lyric-multi" if len(note.lyric) > 1 else "jp-lyric"
+                            )
                             content.append(
-                                f'<text x="{x:.2f}" y="{lyric_y:.2f}" class="jp-lyric" '
+                                f'<text x="{x:.2f}" y="{lyric_y:.2f}" class="{lyric_cls}" '
                                 f'text-anchor="middle">{escape(note.lyric)}</text>'
                             )
                 extension_start = x + (20 if not continuation else 4)

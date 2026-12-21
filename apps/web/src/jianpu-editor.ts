@@ -158,7 +158,9 @@ export class JianpuEditor {
         const cx = glyph.x + 12;
         const cy = glyph.y + 23;
         const id = glyph.index === null ? null : this.ids[glyph.index];
-        const lyricText = note && !isContinuation && note.lyric ? escape(note.lyric) : "";
+        const lyricRaw = note && !isContinuation && note.lyric ? note.lyric : "";
+        const lyricText = lyricRaw ? escape(lyricRaw) : "";
+        const lyricClass = lyricRaw.length > 1 ? "jp-lyric jp-lyric-multi" : "jp-lyric";
         const melismaMark = note && !isContinuation && !note.lyric && note.lyricMelisma ? "‿" : "";
         const lowerDots = note && note.octave < 0 ? Math.abs(note.octave) : 0;
         const lyricY = cy + 19 + glyph.underlines * 4 + lowerDots * 5;
@@ -166,7 +168,7 @@ export class JianpuEditor {
           ? `data-note="${glyph.index}" data-note-id="${escape(id)}" tabindex="0" role="button" aria-label="音符 ${glyph.index! + 1}，第 ${measure.number} 小节，${label}${lyricText ? `，歌词 ${lyricText}` : ""}"`
           : `data-rest-start="${glyph.start}" data-rest-end="${glyph.start + glyph.duration}"`;
         const octave = note?.octave ?? 0;
-        return `${graceMarkup}<g class="jp-note${note ? "" : " rest"}" ${attributes}><rect class="jp-note-hit" x="${glyph.x}" y="${glyph.y - 4}" width="${glyph.width}" height="${glyph.height + 8}" rx="4"/><text class="jp-digit" x="${cx}" y="${cy}">${label}${"·".repeat(glyph.dots)}</text>${Array.from({ length: Math.abs(octave) }, (_, i) => `<circle class="jp-octave" cx="${cx}" cy="${octave > 0 ? cy - 26 - i * 5 : cy + 11 + glyph.underlines * 4 + i * 5}" r="1.5"/>`).join("")}${Array.from({ length: glyph.underlines }, (_, i) => `<path class="jp-stroke" d="M ${cx - 7} ${cy + 5 + i * 3.8} h 15"/>`).join("")}${Array.from({ length: glyph.extensions }, (_, i) => `<text class="jp-extension-text" x="${cx + (glyph.width - 12) * (i + 1) / (glyph.extensions + 1)}" y="${cy}">−</text>`).join("")}${lyricText ? `<text class="jp-lyric" x="${cx}" y="${lyricY}">${lyricText}</text>` : melismaMark ? `<text class="jp-lyric-melisma" x="${cx}" y="${lyricY}">${melismaMark}</text>` : ""}</g>`;
+        return `${graceMarkup}<g class="jp-note${note ? "" : " rest"}" ${attributes}><rect class="jp-note-hit" x="${glyph.x}" y="${glyph.y - 4}" width="${glyph.width}" height="${glyph.height + 8}" rx="4"/><text class="jp-digit" x="${cx}" y="${cy}">${label}${"·".repeat(glyph.dots)}</text>${Array.from({ length: Math.abs(octave) }, (_, i) => `<circle class="jp-octave" cx="${cx}" cy="${octave > 0 ? cy - 26 - i * 5 : cy + 11 + glyph.underlines * 4 + i * 5}" r="1.5"/>`).join("")}${Array.from({ length: glyph.underlines }, (_, i) => `<path class="jp-stroke" d="M ${cx - 7} ${cy + 5 + i * 3.8} h 15"/>`).join("")}${Array.from({ length: glyph.extensions }, (_, i) => `<text class="jp-extension-text" x="${cx + (glyph.width - 12) * (i + 1) / (glyph.extensions + 1)}" y="${cy}">−</text>`).join("")}${lyricText ? `<text class="${lyricClass}" x="${cx}" y="${lyricY}">${lyricText}</text>` : melismaMark ? `<text class="jp-lyric-melisma" x="${cx}" y="${lyricY}">${melismaMark}</text>` : ""}</g>`;
       }).join("");
       const grid = Array.from({ length: Math.ceil(measure.duration / measure.beatUnit) }, (_, i) => {
         const x = xAtBeat(measure, measure.start + i * measure.beatUnit);
