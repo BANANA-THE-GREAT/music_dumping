@@ -49,7 +49,7 @@ const ACTIVE_JOB_KEY = "vocal-score.active-job";
 const FAILED_JOB_KEY = "vocal-score.failed-job";
 const LAST_PROJECT_KEY = "vocal-score.last-project";
 document.querySelector<HTMLDivElement>("#app")!.innerHTML =
-  `<main><header><div><span class="eyebrow">VOCAL SCORE STUDIO</span><h1>拾音</h1></div><p>从一首歌里分离人声，自动识别速度、拍号与调性，生成可演奏的简谱和五线谱。</p></header><section class="workbench"><aside><label class="drop" id="drop"><input id="file" type="file" accept="audio/*"><span class="drop-icon">↥</span><strong>放入歌曲或人声以创建新项目</strong><small>MP3 · WAV · OGG · FLAC</small></label><audio id="audio" controls></audio><div class="field"><label>人声分离 <output id="isolateValue">82%</output></label><input id="isolate" type="range" min="0" max="100" value="82"><small>适合主唱居中的立体声歌曲</small></div><div class="field"><label>识别灵敏度</label><select id="sensitivity"><option value="0.35">均衡</option><option value="0.48">保守</option><option value="0.25">灵敏</option></select></div><button class="primary" id="transcribe" disabled>开始扒谱</button><button class="ghost" id="example">载入完整示例</button><section id="task-progress" aria-label="转录任务进度"></section><p class="status" id="status" role="status">等待音频</p></aside><article><section class="analysis-panel"><div><span>速度 BPM</span><input id="bpm" type="number" min="40" max="240" value="120"><small id="bpmConfidence">待分析</small></div><div><span>拍号</span><select id="meter"><option value="4">4 / 4</option><option value="3">3 / 4</option></select><small id="meterConfidence">待分析</small></div><div><span>调性</span><section><select id="key">${KEYS.map((k, i) => `<option value="${i}">${k}</option>`).join("")}</select><select id="mode"><option value="major">大调</option><option value="minor">小调</option></select></section><small id="keyConfidence">待分析</small></div></section><div class="toolbar"><div class="actions"><button id="play" disabled>▶ 演奏</button><button id="midi" disabled>导出 MIDI</button><button id="xml" disabled>导出 MusicXML</button><button id="staff-export" disabled>导出五线谱</button><button id="jianpu-export" disabled>导出简谱</button></div></div><div class="score-shell"><div class="score-content"><div id="staff" class="score"></div><div id="jianpu" class="score hidden"></div><div class="empty" id="empty"><div>♪</div><strong>完整乐谱会出现在这里</strong><span>新建谱面后，点击“开始扒谱”生成音符</span></div></div><nav class="score-tools" aria-label="谱面工具"><div class="tabs"><button class="active" data-view="staff">五线谱</button><button data-view="jianpu">简谱</button></div></nav></div></article></section><footer>本地处理 · 不上传音频 · 自动识别结果可手动修正</footer></main>`;
+  `<main><header><div><span class="eyebrow">VOCAL SCORE STUDIO</span><h1>拾音</h1></div><p>从一首歌里分离人声，自动识别速度、拍号与调性，生成可演奏的简谱和五线谱。</p></header><section class="workbench"><aside><label class="drop" id="drop"><input id="file" type="file" accept="audio/*"><span class="drop-icon">↥</span><strong>放入歌曲或人声以创建新项目</strong><small>MP3 · WAV · OGG · FLAC</small></label><audio id="audio" controls></audio><div class="field"><label>人声分离 <output id="isolateValue">82%</output></label><input id="isolate" type="range" min="0" max="100" value="82"><small>适合主唱居中的立体声歌曲</small></div><div class="field"><label>识别灵敏度</label><select id="sensitivity"><option value="0.35">均衡</option><option value="0.48">保守</option><option value="0.25">灵敏</option></select></div><button class="primary" id="transcribe" disabled>开始扒谱</button><button class="ghost" id="example">载入完整示例</button><section id="task-progress" aria-label="转录任务进度"></section><p class="status" id="status" role="status">等待音频</p></aside><article><section class="analysis-panel"><div><span>速度 BPM</span><input id="bpm" type="number" min="40" max="240" value="120"><small id="bpmConfidence">待分析</small></div><div><span>拍号</span><select id="meter"><option value="4">4 / 4</option><option value="3">3 / 4</option></select><small id="meterConfidence">待分析</small></div><div><span>调性</span><section><select id="key">${KEYS.map((k, i) => `<option value="${i}">${k}</option>`).join("")}</select><select id="mode"><option value="major">大调</option><option value="minor">小调</option></select></section><small id="keyConfidence">待分析</small></div></section><div class="toolbar"><div class="actions"><button id="play" disabled>▶ 演奏</button><button id="midi" disabled>导出 MIDI</button><button id="xml" disabled>导出 MusicXML</button><button id="staff-export" disabled>导出五线谱</button><button id="jianpu-export" disabled>导出简谱</button></div></div><div class="score-shell"><div class="score-content"><div id="staff" class="score hidden"></div><div id="jianpu" class="score"></div><div class="empty" id="empty"><div>♪</div><strong>完整乐谱会出现在这里</strong><span>新建谱面后，点击“开始扒谱”生成音符</span></div></div><nav class="score-tools" aria-label="谱面工具"><div class="tabs"><button class="active" data-view="jianpu">简谱</button><button data-view="staff">五线谱</button></div></nav></div></article></section><footer>本地处理 · 不上传音频 · 自动识别结果可手动修正</footer></main>`;
 const staffExportButton = document.querySelector<HTMLButtonElement>("#staff-export")!;
 staffExportButton.insertAdjacentHTML(
   "beforebegin",
@@ -74,7 +74,7 @@ document
   );
 document.querySelector(".analysis-panel")!.insertAdjacentHTML(
   "afterend",
-  `<section class="tempo-map-controls" aria-label="变速设置"><div><strong>变速段</strong><small>BPM 按四分音符计（♩/分钟）。应用后重排谱面拍位，原音和演唱时间不变。</small></div><div id="tempo-map-list"></div><button id="add-tempo-point" type="button">添加变速点</button><button id="apply-tempo-map" type="button">应用变速</button><output id="tempo-map-result"></output></section>`,
+  `<details id="tempo-map-panel" class="collapsible-panel"><summary>变速设置</summary><section class="tempo-map-controls" aria-label="变速设置"><div><strong>变速段</strong><small>BPM 按四分音符计（♩/分钟）。应用后重排谱面拍位，原音和演唱时间不变。</small></div><div id="tempo-map-list"></div><button id="add-tempo-point" type="button">添加变速点</button><button id="apply-tempo-map" type="button">应用变速</button><output id="tempo-map-result"></output></section></details>`,
 );
 document
   .querySelector(".score-tools")!
@@ -154,11 +154,11 @@ $(".waveform-panel").insertAdjacentHTML(
 );
 $(".melody-controls").insertAdjacentHTML(
   "afterend",
-  `<section class="quantization-controls"><p class="context-help"><strong>量化</strong>只修改谱面版，把音符吸附到节拍网格；演唱版的真实时间不会改变。</p><label class="toggle"><input id="quantize-enabled" type="checkbox" checked> 量化</label><label>网格<select id="quantize-grid"><option value="0.125">1/8 拍</option><option value="0.16666666666666666">六连音</option><option value="0.25" selected>1/4 拍</option><option value="0.3333333333333333">三连音</option><option value="0.5">1/2 拍</option><option value="1">1 拍</option></select></label><label>强度 <output id="quantize-strength-value">100%</output><input id="quantize-strength" type="range" min="0" max="100" value="100"></label><label>节拍偏移 ms<input id="quantize-offset" type="number" min="-10000" max="10000" value="0"></label><button id="apply-quantization" disabled>应用量化</button><output id="quantization-result"></output></section>`,
+  `<details id="quantization-panel" class="collapsible-panel"><summary>量化设置</summary><section class="quantization-controls"><p class="context-help"><strong>量化</strong>只修改谱面版，把音符吸附到节拍网格；演唱版的真实时间不会改变。</p><label class="toggle"><input id="quantize-enabled" type="checkbox" checked> 量化</label><label>网格<select id="quantize-grid"><option value="0.125">1/8 拍</option><option value="0.16666666666666666">六连音</option><option value="0.25" selected>1/4 拍</option><option value="0.3333333333333333">三连音</option><option value="0.5">1/2 拍</option><option value="1">1 拍</option></select></label><label>强度 <output id="quantize-strength-value">100%</output><input id="quantize-strength" type="range" min="0" max="100" value="100"></label><label>节拍偏移 ms<input id="quantize-offset" type="number" min="-10000" max="10000" value="0"></label><button id="apply-quantization" disabled>应用量化</button><output id="quantization-result"></output></section></details>`,
 );
-$(".quantization-controls").insertAdjacentHTML(
+$("#quantization-panel").insertAdjacentHTML(
   "afterend",
-    `<section id="boundary-review" class="boundary-review hidden" aria-label="F0 止音建议"><header><strong>止音建议</strong><output id="boundary-summary"></output></header><p class="context-help">根据 F0 发声证据提示音符可能应提前或延后结束，只在接受后修改音符。</p><div class="boundary-batch"><label>自动接受阈值 <output id="boundary-threshold-value">85%</output><input id="boundary-threshold" type="range" min="0" max="100" value="85"></label><button id="preview-boundaries" type="button">预览高置信建议</button><button id="accept-boundaries" type="button">批量接受</button><button id="reset-boundaries" type="button">撤销最近批次</button><output id="boundary-batch-result"></output></div><div id="boundary-list"></div></section>`,
+  `<section id="boundary-review" class="boundary-review hidden" aria-label="F0 止音建议"><details class="boundary-details"><summary><strong>止音建议</strong><output id="boundary-summary"></output></summary><p class="context-help">根据 F0 发声证据提示音符可能应提前或延后结束，只在接受后修改音符。</p><div class="boundary-batch"><label>自动接受阈值 <output id="boundary-threshold-value">85%</output><input id="boundary-threshold" type="range" min="0" max="100" value="85"></label><button id="preview-boundaries" type="button">预览高置信建议</button><button id="accept-boundaries" type="button">批量接受</button><button id="reset-boundaries" type="button">撤销最近批次</button><output id="boundary-batch-result"></output></div><div id="boundary-list"></div></details></section>`,
 );
 const vocalPreview = new VocalPreview(audio, $("#vocal-preview"));
 $("#vocal-preview").insertAdjacentHTML(
@@ -252,7 +252,7 @@ $("#project-list").addEventListener("click", (event) => {
 });
 $(".analysis-panel").insertAdjacentHTML(
   "afterend",
-  '<section id="structure-editor"></section><details id="lyrics-panel" class="lyrics-panel"><summary>歌词与倚音（简谱专用）</summary><textarea id="lyrics-text" placeholder="粘贴纯歌词或 LRC 时间轴（例如 [00:11.20]谁说不堪人间），纯文本会自动通过语音模型生成时间轴对齐"></textarea><div class="lyrics-actions"><input id="lyrics-file" type="file" accept=".lrc,.txt,text/plain" hidden><button id="import-lyrics" type="button">导入 LRC / TXT</button><label><input id="lyrics-use-asr" type="checkbox" checked> 语音模型对齐时间轴</label><label><input id="lyrics-adjust-notes" type="checkbox" checked> 按歌词自动拆合音符</label><label><input id="lyrics-detect-ornaments" type="checkbox" checked> 自动识别前倚音</label><button id="apply-lyrics" type="button" disabled>自动对齐配词</button><button id="apply-generated-lrc" type="button" class="hidden">填入生成的 LRC</button><button id="clear-lyrics" type="button" disabled>清空歌词</button><output id="lyrics-status"></output></div></details>',
+  '<details id="lyrics-panel" class="lyrics-panel" open><summary>歌词与倚音（简谱专用）</summary><textarea id="lyrics-text" placeholder="粘贴纯歌词或 LRC 时间轴（例如 [00:11.20]谁说不堪人间），纯文本会自动通过语音模型生成时间轴对齐"></textarea><div class="lyrics-actions"><input id="lyrics-file" type="file" accept=".lrc,.txt,text/plain" hidden><button id="import-lyrics" type="button">导入 LRC / TXT</button><label><input id="lyrics-use-asr" type="checkbox" checked> 语音模型对齐时间轴</label><label><input id="lyrics-adjust-notes" type="checkbox" checked> 按歌词自动拆合音符</label><label><input id="lyrics-detect-ornaments" type="checkbox" checked> 自动识别前倚音</label><button id="apply-lyrics" type="button" disabled>自动对齐配词</button><button id="apply-generated-lrc" type="button" class="hidden">填入生成的 LRC</button><button id="clear-lyrics" type="button" disabled>清空歌词</button><output id="lyrics-status"></output></div></details><section id="structure-editor"></section>',
 );
 const structureEditor = new StructureEditor($("#structure-editor"), {
   selectedBeat: () => selectedNoteIndex === null ? null : scoreHistory?.value[selectedNoteIndex]?.quantized_start ?? null,
@@ -276,6 +276,7 @@ const jianpuEditor = new JianpuEditor($("#jianpu"), {
   move: (delta) => void moveSelected(delta),
   moveError: (delta) => scoreHistory
     ? timingEditError(moveSelection(scoreHistory.value, noteSelection.ids, delta)) : null,
+  moveLyric: (fromId, toId) => void moveLyricBetweenNotes(fromId, toId),
   toggleGrace: () => void toggleGraceSelected(),
   canEdit: () => !editSaving && !transcriptionBusy,
   grid: scoreEditStep,
@@ -2205,6 +2206,26 @@ function toggleGraceSelected() {
       })),
     },
     targetOrnament ? "设为前倚音" : "还原为正式音符",
+  );
+}
+function moveLyricBetweenNotes(fromId: string, toId: string) {
+  if (!scoreHistory || fromId === toId) return;
+  const fromNote = scoreHistory.value.find((note) => note.id === fromId);
+  const toNote = scoreHistory.value.find((note) => note.id === toId);
+  if (!fromNote?.lyric || !toNote) return;
+  const commands: ScoreCommand[] = [];
+  if (toNote.ornament === "grace_before") {
+    commands.push({ type: "set_ornament", noteId: toId, ornament: null });
+  }
+  const swapped = Boolean(toNote.lyric);
+  commands.push(
+    { type: "set_lyric", noteId: fromId, lyric: toNote.lyric ?? null, lyricMelisma: false },
+    { type: "set_lyric", noteId: toId, lyric: fromNote.lyric, lyricMelisma: false },
+  );
+  noteSelection.set([toId]);
+  void commitEdit(
+    { type: "batch", commands },
+    swapped ? `交换歌词「${fromNote.lyric}」⇄「${toNote.lyric}」` : `移动歌词「${fromNote.lyric}」`,
   );
 }
 function syncLyricsPanel(project: ApiScoreProject | null) {

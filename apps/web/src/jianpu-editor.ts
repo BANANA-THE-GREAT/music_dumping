@@ -4,7 +4,7 @@ import { decorateNote } from "./music";
 import { formatJianpuDegree } from "./notation";
 import { layoutJianpuTies } from "./jianpu-ties";
 import type { ScoreNote } from "./types";
-import { beatAtPoint, intersectingNotes, layoutJianpu, measureAtBeat, xAtBeat,
+import { beatAtPoint, intersectingNotes, layoutJianpu, measureAtBeat, noteTargetAtPoint, xAtBeat,
   type JianpuLayout, type Point } from "./jianpu-layout";
 
 interface EditorCallbacks {
@@ -12,11 +12,13 @@ interface EditorCallbacks {
   selectMany(ids: string[]): void;
   move(deltaBeat: number): void;
   moveError(deltaBeat: number): string | null;
+  moveLyric(fromNoteId: string, toNoteId: string): void;
   toggleGrace(): void;
   canEdit(): boolean;
   grid(): number;
 }
 interface Gesture {
+  mode: "note" | "marquee" | "lyric";
   pointerId: number;
   origin: Point;
   current: Point;
@@ -24,6 +26,8 @@ interface Gesture {
   clientY: number;
   moved: boolean;
   noteId: string | null;
+  lyricSourceId: string | null;
+  lyricTargetId: string | null;
   selected: Set<string>;
   additive: boolean;
   delta: number;
@@ -47,7 +51,7 @@ export class JianpuEditor {
   private width = 0;
 
   constructor(private host: HTMLElement, private callbacks: EditorCallbacks) {
-    host.innerHTML = `<div class="jianpu-meta"></div><div class="jp-editor-toolbar"><button type="button" data-jp-all>全选</button><button type="button" data-jp-clear>取消选择</button><button type="button" data-jp-grace title="在正式音符和前倚音之间切换（快捷键 G）">切换倚音 (G)</button><output data-jp-count>未选中音符</output></div><p class="jp-editor-help">拖动改拍位 · 框选/多选 · ↑↓ 改音高 · G 切换倚音 · Delete 删除</p><div class="jp-editor-viewport"><svg class="jp-editor-canvas" tabindex="0" role="group" aria-label="简谱编辑区"></svg></div><output class="jp-editor-hint" aria-live="polite"></output>`;
+    host.innerHTML = `<div class="jianpu-meta"></div><div class="jp-editor-toolbar"><button type="button" data-jp-all>全选</button><button type="button" data-jp-clear>取消选择</button><button type="button" data-jp-grace title="在正式音符和前倚音之间切换（快捷键 G）">切换倚音 (G)</button><output data-jp-count>未选中音符</output></div><p class="jp-editor-help">拖动音符改拍位 · 拖动歌词移至其他音符下方 · 框选/多选 · ↑↓ 改音高 · G 切换倚音 · Delete 删除</p><div class="jp-editor-viewport"><svg class="jp-editor-canvas" tabindex="0" role="group" aria-label="简谱编辑区"></svg></div><output class="jp-editor-hint" aria-live="polite"></output>`;
     this.svg = host.querySelector("svg")!;
     this.caption = host.querySelector(".jianpu-meta")!;
     this.count = host.querySelector("[data-jp-count]")!;
@@ -168,7 +172,12 @@ export class JianpuEditor {
           ? `data-note="${glyph.index}" data-note-id="${escape(id)}" tabindex="0" role="button" aria-label="音符 ${glyph.index! + 1}，第 ${measure.number} 小节，${label}${lyricText ? `，歌词 ${lyricText}` : ""}"`
           : `data-rest-start="${glyph.start}" data-rest-end="${glyph.start + glyph.duration}"`;
         const octave = note?.octave ?? 0;
-        return `${graceMarkup}<g class="jp-note${note ? "" : " rest"}" ${attributes}><rect class="jp-note-hit" x="${glyph.x}" y="${glyph.y - 4}" width="${glyph.width}" height="${glyph.height + 8}" rx="4"/><text class="jp-digit" x="${cx}" y="${cy}">${label}${"·".repeat(glyph.dots)}</text>${Array.from({ length: Math.abs(octave) }, (_, i) => `<circle class="jp-octave" cx="${cx}" cy="${octave > 0 ? cy - 26 - i * 5 : cy + 11 + glyph.underlines * 4 + i * 5}" r="1.5"/>`).join("")}${Array.from({ length: glyph.underlines }, (_, i) => `<path class="jp-stroke" d="M ${cx - 7} ${cy + 5 + i * 3.8} h 15"/>`).join("")}${Array.from({ length: glyph.extensions }, (_, i) => `<text class="jp-extension-text" x="${cx + (glyph.width - 12) * (i + 1) / (glyph.extensions + 1)}" y="${cy}">−</text>`).join("")}${lyricText ? `<text class="${lyricClass}" x="${cx}" y="${lyricY}">${lyricText}</text>` : melismaMark ? `<text class="jp-lyric-melisma" x="${cx}" y="${lyricY}">${melismaMark}</text>` : ""}</g>`;
+        const lyricMarkup = lyricText && id !== null
+          ? `<g class="jp-lyric-handle" data-lyric-note-id="${escape(id)}"><rect class="jp-lyric-hit" x="${cx - 13}" y="${lyricY - 13}" width="26" height="18" rx="3"/><text class="${lyricClass}" x="${cx}" y="${lyricY}">${lyricText}</text></g>`
+          : melismaMark
+            ? `<text class="jp-lyric-melisma" x="${cx}" y="${lyricY}">${melismaMark}</text>`
+            : "";
+        return `${graceMarkup}<g class="jp-note${note ? "" : " rest"}" ${attributes}><rect class="jp-note-hit" x="${glyph.x}" y="${glyph.y - 4}" width="${glyph.width}" height="${glyph.height + 8}" rx="4"/><text class="jp-digit" x="${cx}" y="${cy}">${label}${"·".repeat(glyph.dots)}</text>${Array.from({ length: Math.abs(octave) }, (_, i) => `<circle class="jp-octave" cx="${cx}" cy="${octave > 0 ? cy - 26 - i * 5 : cy + 11 + glyph.underlines * 4 + i * 5}" r="1.5"/>`).join("")}${Array.from({ length: glyph.underlines }, (_, i) => `<path class="jp-stroke" d="M ${cx - 7} ${cy + 5 + i * 3.8} h 15"/>`).join("")}${Array.from({ length: glyph.extensions }, (_, i) => `<text class="jp-extension-text" x="${cx + (glyph.width - 12) * (i + 1) / (glyph.extensions + 1)}" y="${cy}">−</text>`).join("")}${lyricMarkup}</g>`;
       }).join("");
       const grid = Array.from({ length: Math.ceil(measure.duration / measure.beatUnit) }, (_, i) => {
         const x = xAtBeat(measure, measure.start + i * measure.beatUnit);
@@ -203,6 +212,31 @@ export class JianpuEditor {
 
   private down(event: PointerEvent) {
     if (event.button !== 0 || !this.callbacks.canEdit()) return;
+    const lyricHandle = (event.target as Element).closest<SVGElement>("[data-lyric-note-id]");
+    const lyricSourceId = lyricHandle?.dataset.lyricNoteId ?? null;
+    if (lyricSourceId) {
+      const origin = this.point(event);
+      this.gesture = {
+        mode: "lyric",
+        pointerId: event.pointerId,
+        origin,
+        current: origin,
+        moved: false,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        noteId: lyricSourceId,
+        lyricSourceId,
+        lyricTargetId: null,
+        selected: new Set(this.selection),
+        additive: false,
+        delta: 0,
+      };
+      this.svg.classList.add("jp-dragging-lyric");
+      this.svg.focus({ preventScroll: true });
+      this.svg.setPointerCapture(event.pointerId);
+      event.preventDefault();
+      return;
+    }
     const target = (event.target as Element).closest<SVGElement>("[data-note-id]");
     const id = target?.dataset.noteId ?? null;
     const additive = event.ctrlKey || event.metaKey;
@@ -214,9 +248,21 @@ export class JianpuEditor {
     }
     if (id && !this.selection.has(id)) this.callbacks.select(id, false, false);
     const origin = this.point(event);
-    this.gesture = { pointerId: event.pointerId, origin, current: origin, moved: false,
-      clientX: event.clientX, clientY: event.clientY, noteId: id,
-      selected: new Set(this.selection), additive, delta: 0 };
+    this.gesture = {
+      mode: id ? "note" : "marquee",
+      pointerId: event.pointerId,
+      origin,
+      current: origin,
+      moved: false,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      noteId: id,
+      lyricSourceId: null,
+      lyricTargetId: null,
+      selected: new Set(this.selection),
+      additive,
+      delta: 0,
+    };
     this.svg.focus({ preventScroll: true });
     this.svg.setPointerCapture(event.pointerId);
     event.preventDefault();
@@ -228,7 +274,30 @@ export class JianpuEditor {
     gesture.current = this.point(event);
     if (Math.hypot(event.clientX - gesture.clientX, event.clientY - gesture.clientY) >= 4) gesture.moved = true;
     if (!gesture.moved) return;
-    if (gesture.noteId) {
+    if (gesture.mode === "lyric" && gesture.lyricSourceId) {
+      const sourceIdx = this.ids.indexOf(gesture.lyricSourceId);
+      const sourceNote = sourceIdx >= 0 ? this.notes[sourceIdx] : undefined;
+      const sourceLyric = sourceNote?.lyric ?? "";
+      const hit = noteTargetAtPoint(this.layout, gesture.current);
+      const hitId = hit ? this.ids[hit.noteIndex] ?? null : null;
+      gesture.lyricTargetId = hitId && hitId !== gesture.lyricSourceId ? hitId : null;
+      let overlayMarkup = "";
+      if (hit && gesture.lyricTargetId) {
+        const targetNote = this.notes[hit.noteIndex];
+        overlayMarkup += `<rect class="jp-lyric-drop-note" x="${hit.cx - 14}" y="${hit.cy - 22}" width="28" height="30" rx="4"/>`;
+        overlayMarkup += `<rect class="jp-lyric-drop-target" x="${hit.cx - 14}" y="${hit.lyricY - 14}" width="28" height="19" rx="4"/>`;
+        overlayMarkup += `<text class="jp-lyric-drop-preview" x="${hit.cx}" y="${hit.lyricY}">${escape(sourceLyric)}</text>`;
+        this.hint.textContent = targetNote?.lyric
+          ? `松手交换歌词：「${sourceLyric}」⇄「${targetNote.lyric}」（第 ${hit.measure.number} 小节）`
+          : `松手将「${sourceLyric}」移至第 ${hit.measure.number} 小节 ${targetNote?.degree ?? ""}${hit.isGrace ? "（并转为正式音符）" : ""}`;
+      } else {
+        this.hint.textContent = `拖动「${sourceLyric}」到目标音符下方松手（按 Esc 取消）`;
+      }
+      overlayMarkup += `<text class="jp-lyric-drag-ghost" x="${gesture.current.x}" y="${gesture.current.y - 6}">${escape(sourceLyric)}</text>`;
+      this.overlay.innerHTML = overlayMarkup;
+      return;
+    }
+    if (gesture.mode === "note" && gesture.noteId) {
       const primary = this.notes[this.ids.indexOf(gesture.noteId)];
       const step = this.callbacks.grid();
       const beat = primary.startBeat + beatAtPoint(this.layout, gesture.current) - beatAtPoint(this.layout, gesture.origin);
@@ -267,9 +336,18 @@ export class JianpuEditor {
     this.gesture = null;
     this.overlay.innerHTML = "";
     this.hint.textContent = "";
+    this.svg.classList.remove("jp-dragging-lyric");
     if (this.svg.hasPointerCapture(event.pointerId)) this.svg.releasePointerCapture(event.pointerId);
     if (!this.callbacks.canEdit()) return;
-    if (gesture.noteId && gesture.moved && gesture.delta) {
+    if (gesture.mode === "lyric" && gesture.lyricSourceId) {
+      if (gesture.moved && gesture.lyricTargetId && gesture.lyricTargetId !== gesture.lyricSourceId) {
+        this.callbacks.moveLyric(gesture.lyricSourceId, gesture.lyricTargetId);
+      } else if (!gesture.moved) {
+        this.callbacks.select(gesture.lyricSourceId, false, false);
+      }
+      return;
+    }
+    if (gesture.mode === "note" && gesture.noteId && gesture.moved && gesture.delta) {
       const error = this.callbacks.moveError(gesture.delta);
       if (error) this.hint.textContent = error;
       this.callbacks.move(gesture.delta);
@@ -284,11 +362,12 @@ export class JianpuEditor {
     const gesture = this.gesture;
     this.gesture = null;
     if (gesture) {
-      if (!gesture.noteId) this.callbacks.selectMany([...gesture.selected]);
+      if (gesture.mode === "marquee") this.callbacks.selectMany([...gesture.selected]);
       if (this.svg.hasPointerCapture(gesture.pointerId)) this.svg.releasePointerCapture(gesture.pointerId);
     }
     this.overlay.innerHTML = "";
     this.overlay.classList.remove("jp-drop-blocked");
+    this.svg.classList.remove("jp-dragging-lyric");
     this.hint.textContent = "";
   }
 }

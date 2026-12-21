@@ -9,7 +9,7 @@ export class StructureEditor {
     selectedBeat(): number | null;
     save(meters: MeterPoint[], keys: KeyPoint[]): Promise<void>;
   }) {
-    host.innerHTML = `<details open><summary>拍号与调性变化</summary><p class="context-help">位置从第 1 拍计，四分音符为 1 拍。变拍处开启新小节；修改调性只改记谱，不改变实际音高。选中音符后添加，可定位到该音符。</p><div class="structure-columns"><section><strong>拍号</strong><div id="meter-map-list"></div><button id="add-meter-point" type="button">添加变拍点</button></section><section><strong>调性</strong><div id="key-map-list"></div><button id="add-key-point" type="button">添加转调点</button></section></div><button id="apply-structure" type="button">应用拍号与调性</button><output id="structure-result" role="status"></output></details>`;
+    host.innerHTML = `<details><summary>拍号与调性变化</summary><p class="context-help">位置从第 1 拍计，四分音符为 1 拍。变拍处开启新小节；修改调性只改记谱，不改变实际音高。选中音符后添加，可定位到该音符。</p><div class="structure-columns"><section><strong>拍号</strong><div id="meter-map-list"></div><button id="add-meter-point" type="button">添加变拍点</button></section><section><strong>调性</strong><div id="key-map-list"></div><button id="add-key-point" type="button">添加转调点</button></section></div><button id="apply-structure" type="button">应用拍号与调性</button><output id="structure-result" role="status"></output></details>`;
     host.querySelector("#add-meter-point")!.addEventListener("click", () => this.add("meter"));
     host.querySelector("#add-key-point")!.addEventListener("click", () => this.add("key"));
     host.addEventListener("click", (event) => {

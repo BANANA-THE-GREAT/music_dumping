@@ -26,6 +26,14 @@ export interface JianpuMeasure extends Bounds {
   beatUnit: number;
 }
 export interface JianpuLayout { width: number; height: number; measures: JianpuMeasure[] }
+export interface LyricDropTarget {
+  noteIndex: number;
+  measure: JianpuMeasure;
+  cx: number;
+  cy: number;
+  lyricY: number;
+  isGrace: boolean;
+}
 const PADDING = 14;
 const SLOT_MIN = 26;
 
@@ -240,4 +248,36 @@ export function layoutJianpu(notes: ScoreNote[], availableWidth: number, beats: 
     offset += count;
   }
   return { width, height: rowY + 8, measures };
+}
+
+export function noteTargetAtPoint(layout: JianpuLayout, point: Point): LyricDropTarget | null {
+  let best: LyricDropTarget | null = null;
+  let bestDist = Infinity;
+  for (const measure of layout.measures) {
+    if (measure.extra) continue;
+    if (point.y < measure.y - 12 || point.y > measure.y + measure.height + 16) continue;
+    for (const glyph of measure.glyphs) {
+      if (glyph.index === null) continue;
+      const cx = glyph.x + 12;
+      const cy = glyph.y + 23;
+      const lyricY = cy + 19 + glyph.underlines * 4;
+      const dx = Math.abs(point.x - cx);
+      if (dx <= 32 && dx < bestDist) {
+        bestDist = dx;
+        best = { noteIndex: glyph.index, measure, cx, cy, lyricY, isGrace: false };
+      }
+      const graces = glyph.graceNotes ?? [];
+      for (let pos = 0; pos < graces.length; pos++) {
+        const gx = glyph.x + 12 - 13 - (graces.length - 1 - pos) * 12;
+        const gy = glyph.y + 8;
+        const gdx = Math.abs(point.x - gx);
+        const gdy = Math.abs(point.y - gy);
+        if (gdx <= 10 && gdy <= 14 && gdx < bestDist) {
+          bestDist = gdx;
+          best = { noteIndex: graces[pos], measure, cx: gx, cy: gy, lyricY: gy + 16, isGrace: true };
+        }
+      }
+    }
+  }
+  return best;
 }

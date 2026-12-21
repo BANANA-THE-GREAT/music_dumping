@@ -1059,6 +1059,25 @@
 .jp-grace-slur { fill: none; stroke: currentColor; stroke-width: 1; pointer-events: none; }
 .jp-lyric { font: 500 13px "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif; text-anchor: middle; fill: #3f382f; pointer-events: none; }
 .jp-lyric-multi { font-size: 10.5px; letter-spacing: -0.04em; }
+.jp-lyric-handle { cursor: grab; }
+.jp-lyric-hit { fill: transparent; }
+.jp-lyric-handle:hover .jp-lyric-hit { fill: rgba(178, 76, 45, 0.12); }
+.jp-lyric-handle:hover .jp-lyric { fill: #942f13; }
+.jp-editor-canvas.jp-dragging-lyric,
+.jp-editor-canvas.jp-dragging-lyric .jp-lyric-handle { cursor: grabbing; }
+.jp-lyric-drop-note { fill: rgba(22, 133, 119, 0.08); stroke: #168577; stroke-width: 1.2; stroke-dasharray: 3 2; pointer-events: none; }
+.jp-lyric-drop-target { fill: rgba(22, 133, 119, 0.16); stroke: #168577; stroke-width: 1.4; pointer-events: none; }
+.jp-lyric-drop-preview { font: 600 13px "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif; text-anchor: middle; fill: #12695e; pointer-events: none; }
+.jp-lyric-drag-ghost { font: 600 14px "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif; text-anchor: middle; fill: #b24c2d; opacity: 0.85; pointer-events: none; }
+.collapsible-panel { border-bottom: 1px solid #ded6ca; padding: 10px 0; }
+.collapsible-panel > summary { cursor: pointer; font-size: 13px; font-weight: 700; color: #5f584e; }
+.collapsible-panel > .tempo-map-controls,
+.collapsible-panel > .quantization-controls { border-bottom: none; padding-bottom: 4px; }
+.boundary-details > summary { display: flex; align-items: center; justify-content: space-between; cursor: pointer; font-size: 13px; color: #5f584e; list-style: none; }
+.boundary-details > summary::before { content: "▸ "; font-size: 11px; margin-right: 4px; }
+.boundary-details[open] > summary::before { content: "▾ "; }
+.boundary-details > summary strong { font-size: 13px; margin-right: auto; }
+.boundary-details > summary output { color: #71695e; font-size: 11px; }
 .jp-lyric-melisma { font: 500 11px sans-serif; text-anchor: middle; fill: #9b9080; pointer-events: none; }
 .jp-octave { fill: currentColor; pointer-events: none; }
 .jp-stroke { fill: none; stroke: currentColor; stroke-width: 1.3; pointer-events: none; }

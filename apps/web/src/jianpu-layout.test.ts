@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cleanAndQuantize, demoNotes } from "./music";
-import { beatAtPoint, intersectingNotes, layoutJianpu, xAtBeat } from "./jianpu-layout";
+import { beatAtPoint, intersectingNotes, layoutJianpu, noteTargetAtPoint, xAtBeat } from "./jianpu-layout";
 
 const base = cleanAndQuantize(demoNotes(), 120)[0];
 describe("jianpu editing geometry", () => {
@@ -37,5 +37,18 @@ describe("jianpu editing geometry", () => {
     // Previous note absorbed the 0.25 pickup beat so no spurious rest appears before beat 1.
     expect(bar.glyphs.some((g) => g.index === null && g.start < 1)).toBe(false);
     expect(intersectingNotes(layout, { x: 0, y: 0, width: layout.width, height: layout.height })).toEqual([0, 2, 1]);
+  });
+  it("resolves nearest note target when dragging a lyric under another note", () => {
+    const notes = [
+      { ...base, startBeat: 0, durationBeats: 1, lyric: "人" },
+      { ...base, startBeat: 1, durationBeats: 1 },
+    ];
+    const layout = layoutJianpu(notes, 600, 4);
+    const bar = layout.measures[0];
+    const secondGlyph = bar.glyphs.find((g) => g.index === 1)!;
+    const hit = noteTargetAtPoint(layout, { x: secondGlyph.x + 14, y: secondGlyph.y + 44 });
+    expect(hit?.noteIndex).toBe(1);
+    expect(hit?.measure.number).toBe(1);
+    expect(noteTargetAtPoint(layout, { x: 580, y: 500 })).toBeNull();
   });
 });
