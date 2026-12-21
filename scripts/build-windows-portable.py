@@ -412,6 +412,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     _run([str(python_exe), "-s", "-c", smoke_code], cwd=bundle_dir)
 
+    # Remove download cache before archiving so CI runners keep ample free disk space.
+    shutil.rmtree(cache_dir, ignore_errors=True)
+
     if args.make_zip:
         archive_path = shutil.make_archive(
             str(out_root / bundle_name), "zip", out_root, bundle_name

@@ -1,20 +1,45 @@
 name: Build Windows Portable
 
 on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore:
+      - "docs/**"
+      - "plan/**"
+      - "evaluation/**"
+      - "README.md"
+      - "AGENTS.md"
   workflow_dispatch:
     inputs:
       variant:
-        description: "PyTorch runtime variant (cpu for all PCs, cu128 for NVIDIA GPUs)"
+        description: "PyTorch runtime variant to build"
         type: choice
-        default: cpu
+        default: all
         options:
+          - all
           - cpu
           - cu128
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-portable-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [cpu, cu128]
+    if: >-
+      github.event_name != 'workflow_dispatch' ||
+      inputs.variant == 'all' ||
+      inputs.variant == matrix.variant
     steps:
       - uses: actions/checkout@v4
 
@@ -33,13 +58,92 @@ jobs:
           npm test
           npm run build
 
-      - name: Build Windows portable bundle
+      - name: Build Windows portable bundle (${{ matrix.variant }})
         run: |
-          python scripts/build-windows-portable.py --variant ${{ inputs.variant }} --zip
+          python scripts/build-windows-portable.py --variant ${{ matrix.variant }} --zip
 
-      - name: Upload portable zip artifact
+      - name: Prepare release asset (handle GitHub 2 GiB per-file limit)
+        shell: pwsh
+        run: |
+          $name = "vocal-score-studio-windows-${{ matrix.variant }}-portable"
+          $outDir = "dist/windows-portable"
+          $zipPath = "$outDir/$name.zip"
+          $releaseDir = "$outDir/release-assets"
+          New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
+          $limitBytes = 1950MB
+          $size = (Get-Item $zipPath).Length
+          Write-Host "ZIP size: $([math]::Round($size / 1MB, 1)) MiB"
+          if ($size -le $limitBytes) {
+            Move-Item $zipPath "$releaseDir/$name.zip"
+          } else {
+            Write-Host "ZIP exceeds 1950 MiB; repacking with 7z (1800m volume cap) for GitHub Release..."
+            Remove-Item $zipPath -Force
+            & 7z a -t7z -mx=5 -v1800m "$releaseDir/$name.7z" "$outDir/$name"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          Get-ChildItem $releaseDir
+
+      - name: Upload portable artifact (${{ matrix.variant }})
         uses: actions/upload-artifact@v4
         with:
-          name: vocal-score-studio-windows-${{ inputs.variant }}-portable
-          path: dist/windows-portable/vocal-score-studio-windows-${{ inputs.variant }}-portable.zip
+          name: windows-portable-${{ matrix.variant }}
+          path: dist/windows-portable/release-assets/*
           retention-days: 14
+
+  release:
+    needs: build
+    if: always() && (needs.build.result == 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: windows-portable-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ls -lh release-assets
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            TITLE="拾音 ${TAG}（Windows 便携版）"
+            PRERELEASE_FLAG=""
+          else
+            TAG="portable-latest"
+            TITLE="拾音 Windows 便携版（最新构建）"
+            PRERELEASE_FLAG="--prerelease"
+          fi
+
+          cat > release-notes.md <<'EOF'
+          ## 拾音 · Vocal Score Studio（Windows 便携本地版）
+
+          - **CPU 通用版**（`*-cpu-portable.*`）：适用于所有 Windows 10/11 电脑，无需独立显卡。
+          - **NVIDIA GPU 版**（`*-cu128-portable.*`）：适用于带 NVIDIA 显卡的 Windows 电脑，推理速度大幅提升。
+
+          ### 使用步骤
+          1. 完整解压下载的压缩包到任意目录（若为 `.7z.001` 分卷包，使用 7-Zip / Bandizip 解压 `.001` 即可）。
+          2. 首次使用前双击 **`下载模型.bat`**，自动从官方源下载并校验 GAME-1.0-medium 与 Whisper `small.pt` 权重。
+          3. 双击 **`拾音.exe`**（或 **`启动拾音.bat`**），等待数秒浏览器会自动打开本地工作台。
+
+          > **非商业与许可提示**：本工具仅供个人学习与非商业使用；GAME 官方权重遵循 CC BY-NC-SA 4.0，不打包在发布压缩包中，由 `下载模型.bat` 按官方发布地址按需下载。
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # Replace assets on the rolling portable-latest release
+            for existing in $(gh release view "$TAG" --json assets -q '.assets[].name'); do
+              gh release delete-asset "$TAG" "$existing" --yes
+            done
+            gh release edit "$TAG" --title "$TITLE" --notes-file release-notes.md --target "$GITHUB_SHA"
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "$TITLE" \
+              --notes-file release-notes.md \
+              --target "$GITHUB_SHA" \
+              $PRERELEASE_FLAG
+          fi
