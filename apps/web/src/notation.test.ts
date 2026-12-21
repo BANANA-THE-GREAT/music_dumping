@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cleanAndQuantize, demoNotes, mappedAbc } from "./music";
-import { renderJianpu, rhythmParts, scoreMeasures, scoreRests } from "./notation";
+import { formatJianpuDegree, renderJianpu, rhythmParts, scoreMeasures, scoreRests } from "./notation";
 
 const note = cleanAndQuantize(demoNotes(), 120)[0];
 describe("notation measures and identity", () => {
@@ -68,5 +68,28 @@ describe("notation measures and identity", () => {
   });
   it("handles empty scores", () => {
     expect(scoreMeasures([], 4)).toEqual([]);
+  });
+  it("tracks measure-scoped accidentals and emits natural signs on cancellation", () => {
+    const state = new Map<string, number>();
+    // ♯5 -> ♯5 (omitted repeat) -> ♮5 (explicit natural) -> 5 (back to normal)
+    expect(formatJianpuDegree(5, 0, 1, state)).toBe("♯5");
+    expect(formatJianpuDegree(5, 0, 1, state)).toBe("5");
+    expect(formatJianpuDegree(5, 0, 0, state)).toBe("♮5");
+    expect(formatJianpuDegree(5, 0, 0, state)).toBe("5");
+    // Continuation fragments never print redundant accidentals or change state.
+    expect(formatJianpuDegree(5, 0, 1, state, true)).toBe("5");
+    expect(formatJianpuDegree(5, 0, 0, state)).toBe("5");
+    // Barline resets state cleanly.
+    const html = renderJianpu(
+      [
+        { ...note, startBeat: 0, durationBeats: 1, degree: 5, octave: 0, accidental: 1 },
+        { ...note, startBeat: 1, durationBeats: 1, degree: 5, octave: 0, accidental: 0 },
+        { ...note, startBeat: 4, durationBeats: 1, degree: 5, octave: 0, accidental: 0 },
+      ],
+      4,
+    );
+    expect(html).toContain("<b>♯5</b>");
+    expect(html).toContain("<b>♮5</b>");
+    expect(html).toContain("<b>5</b>");
   });
 });

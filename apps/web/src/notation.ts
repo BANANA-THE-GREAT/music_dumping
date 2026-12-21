@@ -63,30 +63,63 @@ export function structuredMeasures(notes: ScoreNote[], structure: ScoreStructure
   }));
 }
 
+/**
+ * Format a Jianpu degree label with measure-scoped accidental state.
+ * Within one measure, an accidental on (degree, octave) stays active until the barline
+ * or a key change, so returning to the diatonic pitch displays an explicit natural sign (♮).
+ */
+export function formatJianpuDegree(
+  degree: number,
+  octave: number,
+  accidental: number,
+  measureAccidentals: Map<string, number>,
+  isContinuation = false,
+): string {
+  if (isContinuation) return String(degree);
+  const slot = `${degree}:${octave}`;
+  const active = measureAccidentals.get(slot) ?? 0;
+  if (accidental === active) return String(degree);
+  measureAccidentals.set(slot, accidental);
+  const prefix = accidental > 0 ? "♯" : accidental < 0 ? "♭" : "♮";
+  return `${prefix}${degree}`;
+}
+
 export function renderJianpu(notes: ScoreNote[], beats: number): string {
   return scoreMeasures(notes, beats)
-    .map(
-      (segments, bar) =>
-        `<div class="jp-measure" aria-label="Measure ${bar + 1}">${segments
-          .flatMap((segment) =>
-            rhythmParts(segment.duration).map((part, index, parts) => ({
+    .map((segments, bar) => {
+      const measureAccidentals = new Map<string, number>();
+      return `<div class="jp-measure" aria-label="Measure ${bar + 1}">${segments
+        .flatMap((segment) => {
+          let cursor = segment.start;
+          return rhythmParts(segment.duration).map((part, index, parts) => {
+            const item = {
               ...segment,
               ...part,
+              start: cursor,
               continues: segment.continues || index < parts.length - 1,
-            })),
-          )
-          .map((segment) => {
-            const n = segment.index === null ? null : notes[segment.index];
-            const label = n
-              ? `${n.accidental === 1 ? "&#9839;" : n.accidental === -1 ? "&#9837;" : ""}${n.degree}`
-              : "0";
-            const restTiming = n
-              ? ""
-              : `data-rest-start="${segment.start}" data-rest-end="${segment.start + segment.duration}"`;
-            return `<span class="jp-note${n ? "" : " rest"}" ${n ? `data-note="${segment.index}" tabindex="0" role="button" aria-label="Note ${segment.index! + 1}"` : restTiming}><b>${label}${"&middot;".repeat(segment.dots)}</b><em>${n && n.octave > 0 ? "&middot;".repeat(n.octave) : ""}</em><i>${n && n.octave < 0 ? "&middot;".repeat(-n.octave) : ""}</i><small>${"&#9473;".repeat(segment.underlines)}</small>${n && segment.continues ? '<sup class="jp-tie">&#8994;</sup>' : ""}</span>${'<span class="jp-extension">&#8212;</span>'.repeat(segment.extensions)}`;
-          })
-          .join("")}</div>`,
-    )
+            };
+            cursor += part.duration;
+            return item;
+          });
+        })
+        .map((segment) => {
+          const n = segment.index === null ? null : notes[segment.index];
+          const label = n
+            ? formatJianpuDegree(
+                n.degree,
+                n.octave,
+                n.accidental,
+                measureAccidentals,
+                segment.start > n.startBeat + 1e-8,
+              )
+            : "0";
+          const restTiming = n
+            ? ""
+            : `data-rest-start="${segment.start}" data-rest-end="${segment.start + segment.duration}"`;
+          return `<span class="jp-note${n ? "" : " rest"}" ${n ? `data-note="${segment.index}" tabindex="0" role="button" aria-label="Note ${segment.index! + 1}"` : restTiming}><b>${label}${"&middot;".repeat(segment.dots)}</b><em>${n && n.octave > 0 ? "&middot;".repeat(n.octave) : ""}</em><i>${n && n.octave < 0 ? "&middot;".repeat(-n.octave) : ""}</i><small>${"&#9473;".repeat(segment.underlines)}</small>${n && segment.continues ? '<sup class="jp-tie">&#8994;</sup>' : ""}</span>${'<span class="jp-extension">&#8212;</span>'.repeat(segment.extensions)}`;
+        })
+        .join("")}</div>`;
+    })
     .join("");
 }
 

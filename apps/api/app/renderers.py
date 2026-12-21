@@ -215,13 +215,49 @@ def _jianpu_pitch(
 
 
 def _jianpu_note_text(
-    project: ScoreProject, note: ScoreNote, beat: float | None = None
+    project: ScoreProject,
+    note: ScoreNote,
+    beat: float | None = None,
+    measure_accidentals: dict[tuple[int, int], int] | None = None,
+    *,
+    continuation: bool = False,
 ) -> tuple[str, int, int]:
     degree, octave, accidental = _jianpu_pitch(
         note.pitch_midi, project, note.quantized_start if beat is None else beat
     )
+    if continuation:
+        return str(degree), octave, accidental
+    if measure_accidentals is not None:
+        slot = (degree, octave)
+        active = measure_accidentals.get(slot, 0)
+        if accidental == active:
+            return str(degree), octave, accidental
+        measure_accidentals[slot] = accidental
+        prefix = "♯" if accidental > 0 else "♭" if accidental < 0 else "♮"
+        return f"{prefix}{degree}", octave, accidental
     prefix = "♯" if accidental > 0 else "♭" if accidental < 0 else ""
     return f"{prefix}{degree}", octave, accidental
+
+
+def _measure_jianpu_labels(
+    project: ScoreProject, measure_notes: list[ScoreNote], measure_start: float
+) -> dict[str, tuple[str, int, int]]:
+    """Compute measure-scoped Jianpu labels (including ♮ cancellations) per note id."""
+    measure_accidentals: dict[tuple[int, int], int] = {}
+    last_key: tuple[int, str] | None = None
+    labels: dict[str, tuple[str, int, int]] = {}
+    for note in measure_notes:
+        segment_start = max(note.quantized_start, measure_start)
+        continuation = note.quantized_start < measure_start - 1e-8
+        key = at_beat(project.analysis.key_map, segment_start) if project.analysis.key_map else None
+        key_sig = (key.tonic, key.mode) if key else (0, "major")
+        if last_key is not None and key_sig != last_key:
+            measure_accidentals.clear()
+        last_key = key_sig
+        labels[note.id] = _jianpu_note_text(
+            project, note, segment_start, measure_accidentals, continuation=continuation
+        )
+    return labels
 
 
 def _jianpu_metadata(project: ScoreProject) -> str:
@@ -333,12 +369,13 @@ def render_jianpu_svg(project: ScoreProject) -> bytes:
             if note.quantized_start < measure_start - 1e-8:
                 continue
             note_groups.setdefault(round(segment_start - measure_start, 8), []).append(note)
+        measure_labels = _measure_jianpu_labels(project, measure_notes, measure_start)
         event_widths: dict[float, float] = {
             round(rest_start - measure_start, 8): 30.0 for rest_start, _ in rest_ranges
         }
         for offset, group in note_groups.items():
             width = sum(
-                _jianpu_label_width(_jianpu_note_text(project, note)[0]) for note in group
+                _jianpu_label_width(measure_labels[note.id][0]) for note in group
             ) + JIANPU_CHORD_GAP * max(0, len(group) - 1)
             event_widths[offset] = max(event_widths.get(offset, 0), width)
         minimum_width = (
@@ -439,11 +476,12 @@ def render_jianpu_svg(project: ScoreProject) -> bytes:
                     f'data-rest-end="{rest_end:.6g}" data-layout-x="{rest_x:.2f}">'
                     f"{_svg_text(rest_x, top + 10, '0', 26)}</g>"
                 )
+            measure_labels = _measure_jianpu_labels(project, measure_notes, measure_start)
             for note in measure_notes:
                 segment_start = max(note.quantized_start, measure_start)
                 segment_end = min(note.quantized_start + note.quantized_duration, measure_end)
                 offset = segment_start - measure_start
-                label, octave, accidental = _jianpu_note_text(project, note, segment_start)
+                label, octave, accidental = measure_labels[note.id]
                 source_ids = escape(",".join(note.source_note_ids))
                 continuation = note.quantized_start < measure_start - 1e-8
                 group = note_groups.get(round(offset, 8), [])
@@ -451,7 +489,7 @@ def render_jianpu_svg(project: ScoreProject) -> bytes:
                 group_width = event_widths.get(round(offset, 8), 0)
                 preceding_width = (
                     sum(
-                        _jianpu_label_width(_jianpu_note_text(project, item)[0])
+                        _jianpu_label_width(measure_labels[item.id][0])
                         for item in group[:collision_index]
                     )
                     + JIANPU_CHORD_GAP * collision_index

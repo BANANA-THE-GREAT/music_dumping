@@ -1,6 +1,7 @@
 import type { ScoreStructure } from "@vocal-score/contracts";
 import { atBeat } from "./score-structure";
 import { decorateNote } from "./music";
+import { formatJianpuDegree } from "./notation";
 import { layoutJianpuTies } from "./jianpu-ties";
 import type { ScoreNote } from "./types";
 import { beatAtPoint, intersectingNotes, layoutJianpu, measureAtBeat, xAtBeat,
@@ -118,13 +119,21 @@ export class JianpuEditor {
     this.svg.style.width = `${this.layout.width}px`;
     this.svg.style.height = `${this.layout.height}px`;
     this.svg.innerHTML = this.layout.measures.map((measure) => {
+      const measureAccidentals = new Map<string, number>();
+      let lastKeySignature = "";
       const glyphs = measure.glyphs.map((glyph) => {
         let note = glyph.index === null ? null : this.notes[glyph.index];
         if (note && this.structure) {
           const key = atBeat(this.structure.key_map, glyph.start);
+          const signature = `${key.tonic}:${key.mode}`;
+          if (lastKeySignature && signature !== lastKeySignature) measureAccidentals.clear();
+          lastKeySignature = signature;
           note = decorateNote(note, note.id, note.startBeat, note.durationBeats, 60 + key.tonic, key.mode);
         }
-        const label = note ? `${note.accidental > 0 ? "♯" : note.accidental < 0 ? "♭" : ""}${note.degree}` : "0";
+        const isContinuation = note ? glyph.start > note.startBeat + 1e-8 : false;
+        const label = note
+          ? formatJianpuDegree(note.degree, note.octave, note.accidental, measureAccidentals, isContinuation)
+          : "0";
         const cx = glyph.x + 12;
         const cy = glyph.y + 23;
         const id = glyph.index === null ? null : this.ids[glyph.index];

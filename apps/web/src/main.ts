@@ -2408,7 +2408,13 @@ play.addEventListener("click", async () => {
               Number(element.dataset.restEnd) > sourceBeat,
           );
           const activeRest = activeRestElements[0];
-          const key = `${displayedIndices.join(",")}|${activeRest?.dataset.restStart ?? ""}`;
+          const activeRestKey = activeRestElements
+            .map(
+              (element) =>
+                `${element.dataset.restStart ?? ""}:${element.dataset.restEnd ?? ""}`,
+            )
+            .join(",");
+          const key = `${displayedIndices.join(",")}|${activeRestKey}`;
           if (key === previousActive) return;
           previousActive = key;
           const active = new Set(displayedIndices);

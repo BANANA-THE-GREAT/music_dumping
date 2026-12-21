@@ -1,5 +1,5 @@
 import type { ScoreStructure } from "@vocal-score/contracts";
-import { atBeat } from "./score-structure";
+import { atBeat, jianpuMajorTonic } from "./score-structure";
 import { rhythmParts, scoreMeasures, structuredMeasures } from "./notation";
 import type { ScoreNote } from "./types";
 
@@ -87,7 +87,7 @@ export function layoutJianpu(notes: ScoreNote[], availableWidth: number, beats: 
     const octaveClearance = Math.max(0, ...parts.map((part) => {
       if (part.index === null) return 0;
       const note = notes[part.index];
-      return structure ? Math.floor((note.pitchMidi - 60 - atBeat(structure.key_map, part.start).tonic) / 12)
+      return structure ? Math.floor((note.pitchMidi - 60 - jianpuMajorTonic(atBeat(structure.key_map, part.start))) / 12)
         : note.octave;
     })) * 5;
     const hasTie = parts.some((part) => part.index !== null &&

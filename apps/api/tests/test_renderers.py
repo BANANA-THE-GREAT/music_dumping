@@ -199,6 +199,61 @@ def test_jianpu_svg_writes_minor_keys_in_relative_major() -> None:
     assert "1 = F（D 小调） · 4/4 · ♩ = 120 · 简谱版" in content
 
 
+def test_jianpu_svg_emits_natural_sign_when_cancelling_same_bar_accidental() -> None:
+    project = project_for_rendering()
+    project.analysis.key_map = [KeyPoint(beat=0, tonic=2, mode="minor")]  # 1 = F
+    project.notes = [
+        ScoreNote(
+            id="bar1-sharp5",
+            source_start_ms=0,
+            source_end_ms=500,
+            source_note_ids=["a"],
+            pitch_midi=73,  # C#5 -> ♯5
+            confidence=0.9,
+            quantized_start=0,
+            quantized_duration=1,
+            origin="model",
+        ),
+        ScoreNote(
+            id="bar1-nat5",
+            source_start_ms=500,
+            source_end_ms=1000,
+            source_note_ids=["b"],
+            pitch_midi=72,  # C5 -> ♮5 (cancels ♯5 in same bar)
+            confidence=0.9,
+            quantized_start=1,
+            quantized_duration=1,
+            origin="model",
+        ),
+        ScoreNote(
+            id="bar1-plain5",
+            source_start_ms=1000,
+            source_end_ms=1500,
+            source_note_ids=["c"],
+            pitch_midi=72,  # C5 -> plain 5
+            confidence=0.9,
+            quantized_start=2,
+            quantized_duration=1,
+            origin="model",
+        ),
+        ScoreNote(
+            id="bar2-plain5",
+            source_start_ms=2000,
+            source_end_ms=2500,
+            source_note_ids=["d"],
+            pitch_midi=72,  # C5 in next measure -> plain 5
+            confidence=0.9,
+            quantized_start=4,
+            quantized_duration=1,
+            origin="model",
+        ),
+    ]
+    svg = render_jianpu_svg(project).decode()
+    assert ">♯5</text>" in svg
+    assert ">♮5</text>" in svg
+    assert svg.count(">5</text>") == 2
+
+
 def test_complex_jianpu_fixture_maintains_minimum_event_spacing() -> None:
     fixture = Path(__file__).parents[3] / "evaluation/fixtures/rendering-score-project.json"
     project = ScoreProject.model_validate(json.loads(fixture.read_text()))
