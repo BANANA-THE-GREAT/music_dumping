@@ -1507,6 +1507,8 @@ aside select:focus-visible {
   gap: 14px;
 }
 .score-tools {
+  margin-top: 68px;
+  top: max(calc(var(--score-header-height, 96px) + 64px), calc(50vh - 185px));
   border-radius: 12px;
   border-color: #e2d9ca;
   background: #fffdf8;
@@ -1515,7 +1517,9 @@ aside select:focus-visible {
 }
 .playback-tools {
   border-top: 0;
+  border-bottom: 0;
   padding-top: 0;
+  padding-bottom: 4px;
   gap: 6px;
 }
 .playback-tools select {
@@ -1565,6 +1569,10 @@ aside select:focus-visible {
 @media (max-width: 800px) {
   .workbench, aside, .analysis-panel {
     border-radius: 0;
+  }
+  .score-tools {
+    margin-top: 0;
+    top: calc(var(--score-header-height, 96px) - 1px);
   }
   .edit-actions {
     display: flex;
