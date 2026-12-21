@@ -79,6 +79,26 @@ make up
 
 需要 Node.js 20+ 和 Python 3.11/3.12。
 
+### 单机免 Docker 便携模式（含 Windows 绿色包）
+
+无需 PostgreSQL、Redis、Celery 或 Nginx，单进程运行 API + 前端静态页 + SQLite + 进程内转录与 Whisper 歌词对齐（构建前端 `apps/web/dist` 后执行）：
+
+```bash
+python scripts/download-portable-models.py
+python scripts/launch-portable.py
+```
+
+如需构建可发给朋友解压双击 `拾音.exe` 即用的 **Windows 便携压缩包**（内置官方 Python 3.11 嵌入式运行时、`ffmpeg.exe`、GAME、torchcrepe、Demucs 与 Whisper），可在 Windows 本机执行，或在 GitHub Actions 手动运行 **Build Windows Portable** 工作流选择 `cpu`（通用）或 `cu128`（NVIDIA GPU）变体直接下载成品 zip：
+
+```powershell
+npm ci && npm run build
+python scripts/build-windows-portable.py --variant cpu --zip
+```
+
+详细设计与说明见 [Windows 便携本地版计划](plan/windows-portable.md)。
+
+### 前后端热重载开发
+
 ```bash
 npm install
 python -m pip install -e ".[dev]"

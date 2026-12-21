@@ -1079,21 +1079,42 @@ def align_lyrics(
     if not request.clear_existing and request.text.strip() and request.use_asr:
         parsed = parse_lyrics(request.text)
         audio_key = project.source.vocal_object_key or project.source.audio_object_key
-        if parsed.fmt == "plain" and audio_key and settings.worker_backend == "celery":
-            from vss_worker.celery_app import run_lyrics_alignment
+        if parsed.fmt == "plain" and audio_key:
+            if settings.worker_backend == "celery":
+                from vss_worker.celery_app import run_lyrics_alignment
 
-            try:
-                asr_alignment = run_lyrics_alignment.delay(audio_key, request.text).get(
-                    timeout=240
-                )
-            except Exception as error:
-                raise HTTPException(
-                    status_code=503,
-                    detail={
-                        "code": "ASR_ALIGNMENT_FAILED",
-                        "message": f"语音模型对齐失败：{error}",
-                    },
-                ) from error
+                try:
+                    asr_alignment = run_lyrics_alignment.delay(audio_key, request.text).get(
+                        timeout=240
+                    )
+                except Exception as error:
+                    raise HTTPException(
+                        status_code=503,
+                        detail={
+                            "code": "ASR_ALIGNMENT_FAILED",
+                            "message": f"语音模型对齐失败：{error}",
+                        },
+                    ) from error
+            else:
+                from vss_worker.lyrics_asr import AsrNotConfiguredError, align_lyrics_audio
+
+                from app.storage import resolve_data_path
+
+                audio_path = resolve_data_path(settings, audio_key)
+                if audio_path.is_file():
+                    try:
+                        asr_alignment = align_lyrics_audio(audio_path, request.text)
+                    except AsrNotConfiguredError:
+                        # Local/dev install without Whisper falls back gracefully to plain DP.
+                        asr_alignment = None
+                    except Exception as error:
+                        raise HTTPException(
+                            status_code=503,
+                            detail={
+                                "code": "ASR_ALIGNMENT_FAILED",
+                                "message": f"语音模型对齐失败：{error}",
+                            },
+                        ) from error
     align_project_lyrics(
         project,
         request.text,

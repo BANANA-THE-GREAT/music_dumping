@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -44,6 +45,22 @@ def create_app() -> FastAPI:
             service="api",
             version=settings.api_version,
             checks={"api": "ok", "database": database_status},
+        )
+
+    # Portable single-process mode: serve built frontend and /api prefix without Nginx.
+    # Routes under /api are excluded from OpenAPI schema to keep contracts unchanged.
+    if settings.static_web_dir is not None and settings.static_web_dir.is_dir():
+        app.include_router(router, prefix="/api", include_in_schema=False)
+        app.add_api_route(
+            "/api/health/live", liveness, methods=["GET"], include_in_schema=False
+        )
+        app.add_api_route(
+            "/api/health/ready", readiness, methods=["GET"], include_in_schema=False
+        )
+        app.mount(
+            "/",
+            StaticFiles(directory=str(settings.static_web_dir), html=True),
+            name="portable-web",
         )
 
     return app

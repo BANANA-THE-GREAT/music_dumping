@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     game_root: Path = Path("/opt/game")
     torchcrepe_root: Path = Path("/opt/torchcrepe")
     renderer_url: str | None = None
+    static_web_dir: Path | None = None
 
 
 @lru_cache

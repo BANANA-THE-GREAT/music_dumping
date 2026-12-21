@@ -115,7 +115,10 @@ def align_lyrics_audio(
         }
 
     chosen_model = model_name or os.environ.get("VSS_WHISPER_MODEL", "small")
-    download_root = os.environ.get("WHISPER_CACHE_DIR", "/models/whisper")
+    default_cache = (
+        "/models/whisper" if Path("/models").is_dir() else str(Path("data/models/whisper"))
+    )
+    download_root = os.environ.get("WHISPER_CACHE_DIR", default_cache)
     device = resolve_inference_device()
     started = time.perf_counter()
     model = _load_whisper_model(chosen_model, device, download_root)
