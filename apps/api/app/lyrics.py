@@ -18,6 +18,15 @@ _SYLLABLE_RE = re.compile(r"[\u4e00-\u9fff]|[A-Za-z][A-Za-z']*")
 
 
 @dataclass(frozen=True)
+class TimedSyllable:
+    text: str
+    start_ms: int
+    end_ms: int
+    line_index: int = 0
+    is_line_start: bool = False
+
+
+@dataclass(frozen=True)
 class TimedLyricLine:
     time_ms: int | None
     text: str
@@ -270,12 +279,273 @@ def _partition_plain_phrases(notes: list[ScoreNote], line_count: int) -> list[li
     return phrases
 
 
+def _repair_timed_syllables(syllables: list[TimedSyllable]) -> list[TimedSyllable]:
+    """Repair common ASR forced-alignment edge artifacts (interlude drag & collapsed runs)."""
+    if len(syllables) < 2:
+        return syllables
+    repaired = list(syllables)
+
+    # 1. Interlude drag: last syllable(s) of a line pulled across a >= 3.5s silence
+    # right up against the start of the next line.
+    for idx in range(1, len(repaired)):
+        cur = repaired[idx]
+        prev = repaired[idx - 1]
+        if cur.line_index == prev.line_index and cur.start_ms - prev.end_ms >= 3_500:
+            next_is_new_line = (
+                idx + 1 < len(repaired)
+                and repaired[idx + 1].line_index != cur.line_index
+                and abs(repaired[idx + 1].start_ms - cur.end_ms) <= 1_000
+            )
+            if next_is_new_line or idx == len(repaired) - 1:
+                snapped_start = prev.end_ms
+                repaired[idx] = TimedSyllable(
+                    text=cur.text,
+                    start_ms=snapped_start,
+                    end_ms=snapped_start + 500,
+                    line_index=cur.line_index,
+                    is_line_start=cur.is_line_start,
+                )
+
+    # 2. Collapsed zero-duration runs (Whisper occasionally squishes a rapid half-line
+    # into <= 30ms/char right before a later anchor, leaving a multi-second gap before it).
+    idx = 0
+    while idx < len(repaired):
+        run_end = idx
+        while (
+            run_end < len(repaired)
+            and repaired[run_end].end_ms - repaired[run_end].start_ms <= 25
+            and repaired[run_end].line_index == repaired[idx].line_index
+        ):
+            run_end += 1
+        run_len = run_end - idx
+        if run_len >= 2:
+            # Include up to 2 immediately preceding syllables of the same line if they were
+            # also squished right against this collapsed block after a large gap.
+            block_start = idx
+            while (
+                block_start > 0
+                and repaired[block_start - 1].line_index == repaired[idx].line_index
+                and repaired[idx].start_ms - repaired[block_start - 1].start_ms <= 450
+            ):
+                block_start -= 1
+            prev_end = repaired[block_start - 1].end_ms if block_start > 0 else 0
+            anchor_end = repaired[run_end - 1].end_ms
+            avail_gap = anchor_end - prev_end
+            block_len = run_end - block_start
+            if avail_gap >= max(1_200, block_len * 180):
+                spread_ms = min(avail_gap - 300, block_len * 340)
+                start_anchor = anchor_end - spread_ms
+                for offset in range(block_len):
+                    item = repaired[block_start + offset]
+                    s0 = start_anchor + round(spread_ms * offset / block_len)
+                    s1 = start_anchor + round(spread_ms * (offset + 1) / block_len)
+                    repaired[block_start + offset] = TimedSyllable(
+                        text=item.text,
+                        start_ms=s0,
+                        end_ms=max(s0 + 1, s1),
+                        line_index=item.line_index,
+                        is_line_start=item.is_line_start,
+                    )
+        idx = max(idx + 1, run_end)
+
+    return repaired
+
+
+def _extract_asr_timed_syllables(asr_alignment: dict[str, object]) -> list[TimedSyllable]:
+    """Extract TimedSyllable list with line boundaries from worker ASR output."""
+    raw_lines = asr_alignment.get("lines")
+    if isinstance(raw_lines, list) and raw_lines:
+        extracted: list[TimedSyllable] = []
+        for line_idx, line in enumerate(raw_lines):
+            if not isinstance(line, dict):
+                continue
+            line_syls = line.get("syllables")
+            if not isinstance(line_syls, list):
+                continue
+            first_in_line = True
+            for item in line_syls:
+                if not isinstance(item, dict) or not item.get("text"):
+                    continue
+                extracted.append(
+                    TimedSyllable(
+                        text=str(item["text"]),
+                        start_ms=int(item["start_ms"]),
+                        end_ms=int(item["end_ms"]),
+                        line_index=line_idx,
+                        is_line_start=first_in_line,
+                    )
+                )
+                first_in_line = False
+        if extracted:
+            return _repair_timed_syllables(extracted)
+
+    raw_syllables = asr_alignment.get("syllables")
+    if isinstance(raw_syllables, list) and raw_syllables:
+        extracted = [
+            TimedSyllable(
+                text=str(item["text"]),
+                start_ms=int(item["start_ms"]),
+                end_ms=int(item["end_ms"]),
+                line_index=int(item.get("line_index", 0)),
+                is_line_start=bool(item.get("is_line_start", False)),
+            )
+            for item in raw_syllables
+            if isinstance(item, dict) and item.get("text")
+        ]
+        return _repair_timed_syllables(extracted)
+    return []
+
+
+def _align_timed_syllables_dp(
+    notes: list[ScoreNote],
+    syllables: list[TimedSyllable],
+    *,
+    detect_ornaments: bool,
+) -> tuple[int, int]:
+    """Globally align acoustically timestamped syllables to ScoreNotes without cumulative drift."""
+    n = len(notes)
+    m = len(syllables)
+    if n == 0 or m == 0:
+        return 0, 0
+
+    head_scores = [_syllable_head_score(notes, i) for i in range(n)]
+    prev_gaps = [
+        (notes[i].source_start_ms - notes[i - 1].source_end_ms) if i > 0 else 10_000
+        for i in range(n)
+    ]
+    next_gaps = [
+        (notes[i + 1].source_start_ms - notes[i].source_end_ms) if i + 1 < n else 10_000
+        for i in range(n)
+    ]
+    skip_note_pen = -0.12
+    skip_syl_pen = -4.6
+
+    # dp[j][i] = best score aligning syllables[:j] with notes[:i]
+    # move: 0 = match (j-1, i-1), 1 = skip note (j, i-1), 2 = skip syllable (j-1, i)
+    dp = [[0.0] * (n + 1) for _ in range(m + 1)]
+    move = [[0] * (n + 1) for _ in range(m + 1)]
+
+    for i in range(1, n + 1):
+        dp[0][i] = i * skip_note_pen
+        move[0][i] = 1
+    for j in range(1, m + 1):
+        dp[j][0] = j * skip_syl_pen
+        move[j][0] = 2
+
+    for j in range(1, m + 1):
+        syl = syllables[j - 1]
+        s_start = syl.start_ms
+        s_end = syl.end_ms
+        is_line_start = syl.is_line_start
+        dp_j = dp[j]
+        dp_prev = dp[j - 1]
+        move_j = move[j]
+        for i in range(1, n + 1):
+            note = notes[i - 1]
+            dt = abs(note.source_start_ms - s_start)
+            # If the note starts inside a sustained syllable's span, cap effective offset.
+            if s_start <= note.source_start_ms <= s_end + 150:
+                dt = min(dt, 450)
+
+            if dt <= 200:
+                time_score = 3.8 - dt / 100.0
+            elif dt <= 800:
+                time_score = 1.8 - (dt - 200.0) / 300.0
+            elif dt <= 2_400:
+                time_score = -0.2 - (dt - 800.0) / 550.0
+            else:
+                time_score = -3.1 - min(5.0, (dt - 2_400.0) / 600.0)
+
+            overlap = (
+                0.75
+                if min(note.source_end_ms, s_end) > max(note.source_start_ms, s_start)
+                else 0.0
+            )
+
+            boundary_bonus = 0.0
+            if is_line_start:
+                if prev_gaps[i - 1] >= 280 and dt <= 1_200:
+                    boundary_bonus += 1.35
+                # Prevent a new line's first character from jumping backward across a rest
+                # onto the trailing note(s) of the previous continuous phrase.
+                if (
+                    note.source_end_ms + 500 < s_start
+                    and prev_gaps[i - 1] < 250
+                    and (next_gaps[i - 1] >= 350 or note.source_end_ms + 900 < s_start)
+                ):
+                    boundary_bonus -= 3.2
+
+            match_val = (
+                dp_prev[i - 1]
+                + time_score
+                + overlap
+                + boundary_bonus
+                + 0.42 * head_scores[i - 1]
+            )
+            skip_note_val = dp_j[i - 1] + skip_note_pen
+            skip_syl_val = dp_prev[i] + skip_syl_pen
+
+            if match_val >= skip_note_val and match_val >= skip_syl_val:
+                dp_j[i] = match_val
+                move_j[i] = 0
+            elif skip_note_val >= skip_syl_val:
+                dp_j[i] = skip_note_val
+                move_j[i] = 1
+            else:
+                dp_j[i] = skip_syl_val
+                move_j[i] = 2
+
+    matched_pairs: list[tuple[int, int]] = []
+    j, i = m, n
+    while j > 0 and i > 0:
+        step = move[j][i]
+        if step == 0:
+            matched_pairs.append((j - 1, i - 1))
+            j -= 1
+            i -= 1
+        elif step == 1:
+            i -= 1
+        else:
+            j -= 1
+    matched_pairs.reverse()
+
+    matched_note_indices: set[int] = set()
+    for syl_idx, note_idx in matched_pairs:
+        notes[note_idx].lyric = syllables[syl_idx].text
+        notes[note_idx].lyric_melisma = False
+        notes[note_idx].ornament = None
+        matched_note_indices.add(note_idx)
+
+    first_matched = min(matched_note_indices) if matched_note_indices else n
+    grace_count = 0
+    for idx in range(n):
+        if idx in matched_note_indices:
+            continue
+        if (
+            detect_ornaments
+            and _is_grace_candidate(notes, idx, strict_audio_only=False)
+            and (idx + 1) in matched_note_indices
+        ):
+            notes[idx].lyric = None
+            notes[idx].lyric_melisma = False
+            notes[idx].ornament = "grace_before"
+            grace_count += 1
+        elif idx > first_matched:
+            prev_gap = notes[idx].source_start_ms - notes[idx - 1].source_end_ms
+            if prev_gap <= 500:
+                notes[idx].lyric = None
+                notes[idx].lyric_melisma = True
+                notes[idx].ornament = None
+    return len(matched_pairs), grace_count
+
+
 def align_project_lyrics(
     project: ScoreProject,
     raw_text: str,
     *,
     detect_ornaments: bool = True,
     clear_existing: bool = False,
+    asr_alignment: dict[str, object] | None = None,
 ) -> ScoreProject:
     """Parse LRC or plain lyrics, align syllables to notes, and optionally flag grace notes."""
     ordered = sorted(
@@ -326,8 +596,22 @@ def align_project_lyrics(
     parsed = parse_lyrics(raw_text)
     matched = 0
     grace_count = 0
+    generated_lrc: str | None = None
+    asr_model: str | None = None
 
-    if parsed.fmt == "lrc" and parsed.lines and ordered:
+    timed_syllables = (
+        _extract_asr_timed_syllables(asr_alignment) if isinstance(asr_alignment, dict) else []
+    )
+    if timed_syllables and ordered:
+        matched, grace_count = _align_timed_syllables_dp(
+            ordered, timed_syllables, detect_ornaments=detect_ornaments
+        )
+        generated_lrc = (
+            str(asr_alignment.get("generated_lrc") or "") or None if asr_alignment else None
+        )
+        asr_model = str(asr_alignment.get("model") or "") or None if asr_alignment else None
+        method = "whisper_forced_align_dp"
+    elif parsed.fmt == "lrc" and parsed.lines and ordered:
         # Assign each note to its timed LRC line window (with 200ms early-tag tolerance).
         margin_ms = 200
         buckets: list[list[ScoreNote]] = [[] for _ in parsed.lines]
@@ -377,6 +661,8 @@ def align_project_lyrics(
         matched_syllables=matched,
         total_syllables=parsed.total_syllables,
         detected_grace_notes=grace_count,
+        generated_lrc=generated_lrc,
+        asr_model=asr_model,
     )
     project.pipeline.append(
         PipelineStep(

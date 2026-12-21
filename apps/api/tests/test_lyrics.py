@@ -169,3 +169,142 @@ def test_lyrics_endpoint_persists_and_clears_and_survives_requantize() -> None:
     ).json()
     assert all(n["lyric"] is None and n["ornament"] is None for n in cleared["notes"])
     assert cleared["lyrics_source"] is None
+
+
+def test_asr_timed_syllables_prevent_drift_across_interludes_and_extra_notes() -> None:
+    project = _sample_project()
+    # Add a second verse 30 seconds later after an interlude, plus an extra melisma note.
+    project.notes.extend(
+        [
+            ScoreNote(
+                id="n5-melisma",
+                source_start_ms=12_300,
+                source_end_ms=12_650,
+                pitch_midi=69,
+                confidence=0.9,
+                quantized_start=18.25,
+                quantized_duration=0.5,
+                origin="model",
+            ),
+            ScoreNote(
+                id="n6-v2",
+                source_start_ms=42_000,
+                source_end_ms=42_500,
+                pitch_midi=62,
+                confidence=0.95,
+                quantized_start=63.0,
+                quantized_duration=0.75,
+                origin="model",
+            ),
+            ScoreNote(
+                id="n7-v2",
+                source_start_ms=42_550,
+                source_end_ms=43_100,
+                pitch_midi=65,
+                confidence=0.95,
+                quantized_start=63.75,
+                quantized_duration=0.75,
+                origin="model",
+            ),
+        ]
+    )
+    asr_alignment = {
+        "model": "whisper-small",
+        "generated_lrc": "[00:10.00]不堪人间\n[00:42.00]苦海",
+        "syllables": [
+            {"text": "不", "start_ms": 10_020, "end_ms": 10_420},
+            {"text": "堪", "start_ms": 10_480, "end_ms": 10_920},
+            {"text": "人", "start_ms": 11_120, "end_ms": 11_620},
+            {"text": "间", "start_ms": 11_710, "end_ms": 12_220},
+            {"text": "苦", "start_ms": 42_010, "end_ms": 42_480},
+            {"text": "海", "start_ms": 42_560, "end_ms": 43_080},
+        ],
+    }
+    align_project_lyrics(
+        project,
+        "不堪人间\n苦海",
+        detect_ornaments=True,
+        asr_alignment=asr_alignment,
+    )
+    assert [n.lyric for n in project.notes] == ["不", "堪", None, "人", "间", None, "苦", "海"]
+    assert project.notes[2].ornament == "grace_before"
+    assert project.notes[5].lyric_melisma is True
+    assert project.lyrics_source is not None
+    assert project.lyrics_source.method == "whisper_forced_align_dp"
+    assert project.lyrics_source.generated_lrc == "[00:10.00]不堪人间\n[00:42.00]苦海"
+
+
+def test_asr_repairs_interlude_drag_and_prevents_cross_line_bleed() -> None:
+    project = _sample_project()
+    # Last note of line 1 at 11_700..12_250, followed by a 25s interlude, then line 2 at 38_000.
+    project.notes.extend(
+        [
+            ScoreNote(
+                id="n5-tail",
+                source_start_ms=12_300,
+                source_end_ms=12_600,
+                pitch_midi=69,
+                confidence=0.9,
+                quantized_start=18.25,
+                quantized_duration=0.5,
+                origin="model",
+            ),
+            ScoreNote(
+                id="n6-line2-a",
+                source_start_ms=38_000,
+                source_end_ms=38_450,
+                pitch_midi=62,
+                confidence=0.95,
+                quantized_start=57.0,
+                quantized_duration=0.75,
+                origin="model",
+            ),
+            ScoreNote(
+                id="n7-line2-b",
+                source_start_ms=38_500,
+                source_end_ms=38_950,
+                pitch_midi=65,
+                confidence=0.95,
+                quantized_start=57.75,
+                quantized_duration=0.75,
+                origin="model",
+            ),
+        ]
+    )
+    # Simulate Whisper dragging "间" across the 25s interlude right up to line 2 ("苦").
+    asr_alignment = {
+        "model": "whisper-small",
+        "generated_lrc": "[00:10.00]不堪人间\n[00:38.00]苦海",
+        "lines": [
+            {
+                "text": "不堪人间",
+                "start_ms": 10_000,
+                "end_ms": 37_950,
+                "syllables": [
+                    {"text": "不", "start_ms": 10_000, "end_ms": 10_450},
+                    {"text": "堪", "start_ms": 10_500, "end_ms": 10_950},
+                    {"text": "人", "start_ms": 11_100, "end_ms": 11_650},
+                    {"text": "间", "start_ms": 37_700, "end_ms": 37_950},
+                ],
+            },
+            {
+                "text": "苦海",
+                "start_ms": 38_000,
+                "end_ms": 38_950,
+                "syllables": [
+                    {"text": "苦", "start_ms": 38_000, "end_ms": 38_450},
+                    {"text": "海", "start_ms": 38_500, "end_ms": 38_950},
+                ],
+            },
+        ],
+    }
+    align_project_lyrics(
+        project,
+        "不堪人间\n苦海",
+        detect_ornaments=True,
+        asr_alignment=asr_alignment,
+    )
+    assert project.notes[4].lyric == "间"
+    assert project.notes[5].lyric is None
+    assert project.notes[6].lyric == "苦"
+    assert project.notes[7].lyric == "海"

@@ -28,7 +28,8 @@
 | [RMVPE](https://github.com/Dream-High/RMVPE) / [部署实现](https://github.com/yxlllc/RMVPE) | 暂停：原始代码可用，但常用部署权重授权不明确 | 原始代码 Apache-2.0；部署仓库及 `230917` 权重未提供明确 LICENSE，不接入或再分发 |
 | [torchcrepe](https://github.com/maxrmorrison/torchcrepe) | 已接入可选 quality Worker，保存 10ms F0 证据并生成默认不采用的止音建议 | 固定 `0.0.24` / commit `19e2ec3d494c0797a5ff2a11408ec5838fba6681`；仓库 MIT，包内权重由原始 CREPE 权重转换。full 权重哈希见许可清单 |
 | [DDSP](https://github.com/magenta/ddsp) | 远期可选：谐波重合成和频谱对照实验，不是本轮默认依赖 | 选型时核对代码、预训练模型及数据许可；不是开箱即用的人声转 MIDI 工具 |
-| [SOFA](https://github.com/qiuqiao/SOFA) | 候选：中文歌声声学强制对齐（字级歌词时间轴），尚未接入 | 代码 MIT；社区中文歌声权重许可（常见 CC BY-NC-SA）与哈希待核实，当前先采用无需外部权重的 LRC/纯文本 DP 对齐 |
+| [OpenAI Whisper](https://github.com/openai/whisper) / [stable-ts](https://github.com/jianfch/stable-ts) | 已接入可选本地 ASR/GPU Worker：将用户粘贴的纯文本歌词与分离人声对齐并生成字级时间轴及 LRC | `openai-whisper==20250625`、`stable-ts==2.19.1` 均为 MIT；`small.pt` 权重为 MIT，运行时下载缓存至 `model-cache`（`/models/whisper`），不提交 Git 或打入镜像，校验哈希见许可清单 |
+| [SOFA](https://github.com/qiuqiao/SOFA) | 候选：中文歌声声学强制对齐（字级歌词时间轴），尚未接入 | 代码 MIT；社区中文歌声权重许可（常见 CC BY-NC-SA）与哈希待核实 |
 | [Vocadito](https://zenodo.org/records/5578807) | 已用于 P0：孤立人声 Basic Pitch 基线、双标注一致性和损失定位 | Bittner 等人，DOI `10.5281/zenodo.5578807`，数据集 CC BY 4.0；音频及转换标注保存在 Git 忽略的 `data/`，仓库只提交可复现 manifest 和汇总报告 |
 
 上述候选来自官方资料调研，不代表已安装、已验证效果或已经选为默认引擎。非商业用途不能代替许可审查；完整登记和分发规则见 [模型与依赖许可清单](docs/model-licenses.md)。

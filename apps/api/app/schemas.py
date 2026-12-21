@@ -147,6 +147,8 @@ class LyricsSource(BaseModel):
     matched_syllables: int = Field(default=0, ge=0)
     total_syllables: int = Field(default=0, ge=0)
     detected_grace_notes: int = Field(default=0, ge=0)
+    generated_lrc: str | None = None
+    asr_model: str | None = None
 
 
 class PitchBendPoint(BaseModel):
@@ -401,6 +403,7 @@ class LyricsAlignRequest(BaseModel):
     expected_revision: int = Field(ge=1)
     text: str = Field(default="", max_length=100_000)
     detect_ornaments: bool = True
+    use_asr: bool = True
     clear_existing: bool = False
 
 

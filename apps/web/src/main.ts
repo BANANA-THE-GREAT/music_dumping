@@ -252,7 +252,7 @@ $("#project-list").addEventListener("click", (event) => {
 });
 $(".analysis-panel").insertAdjacentHTML(
   "afterend",
-  '<section id="structure-editor"></section><details id="lyrics-panel" class="lyrics-panel"><summary>歌词与倚音（简谱专用）</summary><textarea id="lyrics-text" placeholder="粘贴纯歌词或 LRC 时间轴（例如 [00:11.20]谁说不堪人间），留空也可单独识别前倚音"></textarea><div class="lyrics-actions"><input id="lyrics-file" type="file" accept=".lrc,.txt,text/plain" hidden><button id="import-lyrics" type="button">导入 LRC / TXT</button><label><input id="lyrics-detect-ornaments" type="checkbox" checked> 自动识别前倚音</label><button id="apply-lyrics" type="button" disabled>自动对齐配词</button><button id="clear-lyrics" type="button" disabled>清空歌词</button><output id="lyrics-status"></output></div></details>',
+  '<section id="structure-editor"></section><details id="lyrics-panel" class="lyrics-panel"><summary>歌词与倚音（简谱专用）</summary><textarea id="lyrics-text" placeholder="粘贴纯歌词或 LRC 时间轴（例如 [00:11.20]谁说不堪人间），纯文本会自动通过语音模型生成时间轴对齐"></textarea><div class="lyrics-actions"><input id="lyrics-file" type="file" accept=".lrc,.txt,text/plain" hidden><button id="import-lyrics" type="button">导入 LRC / TXT</button><label><input id="lyrics-use-asr" type="checkbox" checked> 语音模型对齐时间轴</label><label><input id="lyrics-detect-ornaments" type="checkbox" checked> 自动识别前倚音</label><button id="apply-lyrics" type="button" disabled>自动对齐配词</button><button id="apply-generated-lrc" type="button" class="hidden">填入生成的 LRC</button><button id="clear-lyrics" type="button" disabled>清空歌词</button><output id="lyrics-status"></output></div></details>',
 );
 const structureEditor = new StructureEditor($("#structure-editor"), {
   selectedBeat: () => selectedNoteIndex === null ? null : scoreHistory?.value[selectedNoteIndex]?.quantized_start ?? null,
@@ -2213,6 +2213,8 @@ function syncLyricsPanel(project: ApiScoreProject | null) {
   if (document.activeElement !== textarea) {
     textarea.value = source?.raw_text ?? "";
   }
+  const fillLrcButton = $<HTMLButtonElement>("#apply-generated-lrc");
+  fillLrcButton.classList.toggle("hidden", !source?.generated_lrc);
   const output = $("#lyrics-status");
   if (!source) {
     output.textContent = "";
@@ -2220,13 +2222,25 @@ function syncLyricsPanel(project: ApiScoreProject | null) {
   }
   const parts: string[] = [];
   if (source.total_syllables > 0) {
-    parts.push(`已对齐 ${source.matched_syllables}/${source.total_syllables} 字（${source.format === "lrc" ? "LRC 时间轴" : "纯文本"}）`);
+    const modeLabel =
+      source.method === "whisper_forced_align_dp"
+        ? `语音对齐 ${source.asr_model ?? "Whisper"}`
+        : source.format === "lrc"
+          ? "LRC 时间轴"
+          : "纯文本";
+    parts.push(`已对齐 ${source.matched_syllables}/${source.total_syllables} 字（${modeLabel}）`);
   }
   if (source.detected_grace_notes > 0) {
     parts.push(`识别 ${source.detected_grace_notes} 个前倚音`);
   }
   output.textContent = parts.join(" · ");
 }
+$("#apply-generated-lrc").addEventListener("click", () => {
+  const lrc = serverProject?.lyrics_source?.generated_lrc;
+  if (!lrc) return;
+  $<HTMLTextAreaElement>("#lyrics-text").value = lrc;
+  status("已将语音模型生成的 LRC 时间轴填入文本框，可微调后重新对齐");
+});
 $("#import-lyrics").addEventListener("click", () => $<HTMLInputElement>("#lyrics-file").click());
 $<HTMLInputElement>("#lyrics-file").addEventListener("change", async (event) => {
   const file = (event.target as HTMLInputElement).files?.[0];
@@ -2239,13 +2253,18 @@ $("#apply-lyrics").addEventListener("click", async () => {
   if (!serverProject || editSaving || transcriptionBusy) return;
   const text = $<HTMLTextAreaElement>("#lyrics-text").value;
   const detectOrnaments = $<HTMLInputElement>("#lyrics-detect-ornaments").checked;
+  const useAsr = $<HTMLInputElement>("#lyrics-use-asr").checked;
   editSaving = true;
   refreshSelection();
+  if (useAsr && text.trim() && !/\[\d{1,3}:\d{2}/.test(text)) {
+    status("正在用本地语音模型对齐歌词时间轴（首次运行会下载模型，请稍候）…");
+  }
   try {
     serverProject = await api.alignLyrics(serverProject.project_id, {
       expected_revision: serverProject.revision,
       text,
       detect_ornaments: detectOrnaments,
+      use_asr: useAsr,
     });
     applyApiProject(serverProject);
     await render();

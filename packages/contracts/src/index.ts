@@ -54,11 +54,14 @@ export interface LyricsSource {
   matched_syllables: number;
   total_syllables: number;
   detected_grace_notes: number;
+  generated_lrc?: string | null;
+  asr_model?: string | null;
 }
 export interface LyricsAlignRequest {
   expected_revision: number;
   text: string;
   detect_ornaments?: boolean;
+  use_asr?: boolean;
   clear_existing?: boolean;
 }
 export interface PitchBendPoint {

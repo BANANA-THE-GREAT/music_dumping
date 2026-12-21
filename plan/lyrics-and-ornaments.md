@@ -2,7 +2,7 @@
 
 日期：2026-12-21
 
-状态：一期（LRC/纯文本单调 DP 对齐 + 简谱歌词/倚音渲染 + 紧凑排版）已完成；二期（SOFA 声学强制对齐）列为后续可选升级。
+状态：一期（LRC/纯文本单调 DP 对齐 + 简谱歌词/倚音渲染 + 紧凑排版）与二期 A（本地 Whisper `small` + `stable-ts` 声学强制对齐与自动生成 LRC）已完成；SOFA 歌声专用声学对齐保留为远期可选候选。
 
 ## 1. 目标与边界
 
@@ -19,7 +19,14 @@
 - [x] 简谱布局器收紧边距与行高，渲染下方歌词、一字多音提示与左上标前倚音+弧线，且不破坏原有音符选中、拖拽和撤销体验。
 - [x] 后端简谱 SVG 导出同步支持歌词与前倚音渲染。
 
-### 二期：可选声学强制对齐（SOFA）
+### 二期 A：本地 Whisper + stable-ts 声学强制对齐（已完成）
+
+- [x] 基于现有 GPU quality Worker 基础层新增 `infra/docker/Dockerfile.worker-asr-base`，固定安装 `openai-whisper==20250625`、`stable-ts==2.19.1` 与 `torchaudio==2.8.0+cu128`（代码与权重均为 MIT）；权重默认下载到 `model-cache` 卷的 `/models/whisper`，不进入镜像或 Git。
+- [x] 新增 Worker 模块 `workers/transcription/vss_worker/lyrics_asr.py` 与 Celery 任务 `transcription.align_lyrics`，使用 `stable_whisper` `model.align(..., language="zh", original_split=True)` 将纯歌词与分离人声 `vocals.wav` 强制对齐，返回每行/每字毫秒时间轴及 `[mm:ss.xx]` 格式 `generated_lrc`。
+- [x] API `apps/api/app/lyrics.py` 升级时间轴引导全局单调 DP（`_align_timed_syllables_dp`），含跨间奏拖尾与折叠短段修复、行首休止防串行约束，确保整曲无累积偏移；前端新增“语音模型对齐时间轴”开关与“填入生成的 LRC”微调入口。
+- [x] 实测验证（3 分 42 秒中文流行人声《不堪人间-3》，422 音符 / 34 行 417 字）：RTX 5060 Ti 上对齐耗时约 3 秒（首次下载 `small.pt` 461 MB 后复用缓存），34/34 行含 24 秒间奏全部锁准，最终对齐 401/417 字且无跨行偏移。
+
+### 二期 B：远期可选歌声专用强制对齐（SOFA）
 
 - [ ] 核对 [qiuqiao/SOFA](https://github.com/qiuqiao/SOFA) 上游 commit、中文歌声 checkpoint 来源、SHA-256 与非商用许可条款（当前登记在 `docs/model-licenses.md` 为待核实候选）。
 - [ ] 在 quality Worker 中以只读挂载方式接入 SOFA，产出字级毫秒起止区间，替代/加强 LRC 窗口内的 DP 分配，同时保留一期 LRC/纯文本 DP 作为无权重回退路径。

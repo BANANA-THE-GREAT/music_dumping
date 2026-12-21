@@ -1067,14 +1067,39 @@ def refine_project_melody(
 
 @router.post("/projects/{project_id}/lyrics", response_model=ScoreProject)
 def align_lyrics(
-    project_id: str, request: LyricsAlignRequest, session: SessionDep
+    project_id: str,
+    request: LyricsAlignRequest,
+    session: SessionDep,
 ) -> ScoreProject:
+    from app.lyrics import parse_lyrics
+
+    settings = get_settings()
     record, project = _editable_project(project_id, request.expected_revision, session)
+    asr_alignment: dict[str, object] | None = None
+    if not request.clear_existing and request.text.strip() and request.use_asr:
+        parsed = parse_lyrics(request.text)
+        audio_key = project.source.vocal_object_key or project.source.audio_object_key
+        if parsed.fmt == "plain" and audio_key and settings.worker_backend == "celery":
+            from vss_worker.celery_app import run_lyrics_alignment
+
+            try:
+                asr_alignment = run_lyrics_alignment.delay(audio_key, request.text).get(
+                    timeout=240
+                )
+            except Exception as error:
+                raise HTTPException(
+                    status_code=503,
+                    detail={
+                        "code": "ASR_ALIGNMENT_FAILED",
+                        "message": f"语音模型对齐失败：{error}",
+                    },
+                ) from error
     align_project_lyrics(
         project,
         request.text,
         detect_ornaments=request.detect_ornaments,
         clear_existing=request.clear_existing,
+        asr_alignment=asr_alignment,
     )
     return _save_project(record, project, session)
 

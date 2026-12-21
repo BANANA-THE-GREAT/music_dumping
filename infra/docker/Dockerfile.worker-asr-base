@@ -1,0 +1,19 @@
+ARG BASE_WORKER_IMAGE=vocal-score-studio-worker-runtime-base:p4
+FROM ${BASE_WORKER_IMAGE}
+
+ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+ARG PYTORCH_INDEX_URL=https://download.pytorch.org/whl/cu128
+ENV WHISPER_CACHE_DIR=/models/whisper \
+    XDG_CACHE_HOME=/models
+
+# Install Whisper + stable-ts + matching torchaudio without modifying CUDA PyTorch 2.8.0+cu128.
+RUN pip install --no-cache-dir -i "${PIP_INDEX_URL}" \
+      tiktoken==0.14.0 \
+      more-itertools==11.2.1 \
+      regex==2026.12.19 \
+    && pip install --no-cache-dir --no-deps --index-url "${PYTORCH_INDEX_URL}" \
+      torchaudio==2.8.0+cu128 \
+    && pip install --no-cache-dir --no-deps -i "${PIP_INDEX_URL}" \
+      openai-whisper==20250625 \
+      stable-ts==2.19.1 \
+    && python -c "import importlib.metadata as m, torch, torchaudio, whisper, stable_whisper; assert torch.version.cuda, torch.__version__; print('ASR deps OK:', torch.__version__, 'torchaudio:', torchaudio.__version__, 'whisper:', m.version('openai-whisper'), 'stable-ts:', m.version('stable-ts'))"
